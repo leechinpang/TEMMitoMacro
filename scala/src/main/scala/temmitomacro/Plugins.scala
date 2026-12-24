@@ -31,6 +31,8 @@ object Main {
         ROIBatchGen.run(args.drop(1))
       case "mito" | "EMMitoMorph" =>
         EMMitoMorph.run(args.drop(1))
+      case "train-empiar" =>
+        EmpiarTrain.main(args.drop(1))
       case other =>
         Console.err.println(s"Unknown tool: $other")
         printUsage()
@@ -44,7 +46,8 @@ object Main {
     Console.err.println(
       """Usage:
         |  temmitomacro.Main roi  --input DIR [--suffix .tif] [--condition NAME]
-        |  temmitomacro.Main mito --input DIR --condition NAME [--suffix .tif]
+        |  temmitomacro.Main mito --input DIR --condition NAME [--suffix .tif] [--profile FILE]
+        |  temmitomacro.Main train-empiar DATA_DIR [OUT_DIR]
         |""".stripMargin
     )
   }

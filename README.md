@@ -68,6 +68,23 @@ The Scala run also writes:
 
 Count masks are taken from the image id created by Analyze Particles, not from the window title.
 
+### EMPIAR-10982
+
+The 100-image TEM half of [EMPIAR-10982](https://www.ebi.ac.uk/empiar/EMPIAR-10982/) (Conrad and Narayan) can fit an optional mask profile. Pancreas rows are held out. The fit does not replace the beta-cell macro: area, perimeter, and form factor change only when you pass the profile.
+
+```bash
+./scripts/fetch-empiar-10982.sh
+./scripts/train-empiar-10982.sh
+```
+
+Measurement stays on the macro profile unless you pass the file:
+
+```bash
+./scripts/run-scala-headless.sh /path/to/folder control .tif scala/trained/empiar10982-tem.profile
+```
+
+The images stay in `data/` and are not committed.
+
 ### Tests
 
 ```bash

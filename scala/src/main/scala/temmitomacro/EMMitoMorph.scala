@@ -8,8 +8,7 @@ import java.io.File
 import scala.collection.mutable.ListBuffer
 
 object EMMitoMorph {
-  private val ParticleOptions =
-    "size=600-Infinity pixel show=[Count Masks] display exclude"
+
 
   def run(args: Array[String]): Unit = {
     ImageJSupport.ensureImageJ()
@@ -30,10 +29,16 @@ object EMMitoMorph {
     // Off-screen when arguments were supplied. WindowManager.getIDList still
     // includes Interpreter batch-mode images, so masks are tracked by id.
     if (!config.interactive) Interpreter.batchMode = true
+    val params = config.segment.getOrElse(MitoSegment.Macro)
+    if (config.segment.isDefined) {
+      IJ.log(
+        "Using a fitted mask profile. Area, perimeter, and form factor will differ from the macro. " + params
+      )
+    }
     val calibrations = ListBuffer.empty[Calibration.Sample]
     try {
       ImageJSupport.listImages(config.inputDir, config.suffix).foreach { file =>
-        processFile(config, file).foreach(calibrations += _)
+        processFile(config, file, params).foreach(calibrations += _)
       }
       writeSummaries(config, calibrations.toSeq)
       Option(ResultsTable.getResultsTable).foreach(_.reset())
@@ -54,7 +59,11 @@ object EMMitoMorph {
     }
   }
 
-  private def processFile(config: BatchConfig, file: File): Option[Calibration.Sample] = {
+  private def processFile(
+      config: BatchConfig,
+      file: File,
+      params: MitoSegment.Params
+  ): Option[Calibration.Sample] = {
     val image = ImageJSupport.imageStem(file, config.suffix)
     val roiFile = new File(new File(config.inputDir, "ROIs"), s"ROIs-$image.zip")
     if (!roiFile.isFile) {
@@ -78,7 +87,7 @@ object EMMitoMorph {
     )
     logCalibration(opened.getTitle, calibration)
 
-    preprocessToMask(opened)
+    MitoSegment.preprocess(opened, params)
     val mask = IJ.getImage
     mask.setTitle("Mask")
 
@@ -110,7 +119,7 @@ object EMMitoMorph {
           val table = ResultsTable.getResultsTable
           val firstRow = table.size()
           val beforeParticles = ImageJSupport.openImageIds()
-          IJ.run(duplicate, "Analyze Particles...", ParticleOptions)
+          IJ.run(duplicate, "Analyze Particles...", MitoSegment.particleOptions(params))
           labelNewRows(table, firstRow, config, image, roiIndex, roiName, calibration)
           table.show("Results")
 
@@ -169,34 +178,6 @@ object EMMitoMorph {
       table.setValue("PixelHeight", r, calibration.pixelHeight)
       r += 1
     }
-  }
-
-  /** Same command sequence as EM-MitoMorphMacr-windows.ijm. Changing any step
-    * changes perimeter and therefore form factor.
-    */
-  private def preprocessToMask(imp: ImagePlus): Unit = {
-    IJ.run(imp, "Invert", "")
-    IJ.run(imp, "Subtract Background...", "rolling=60")
-    IJ.run(imp, "Subtract...", "value=100")
-    IJ.run(
-      imp,
-      "Bandpass Filter...",
-      "filter_large=60 filter_small=8 suppress=Vertical tolerance=5 autoscale saturate"
-    )
-    IJ.setAutoThreshold(imp, "MaxEntropy dark")
-    ImageJSupport.blackBackground = false
-    IJ.run(imp, "Convert to Mask", "")
-    IJ.run(imp, "Dilate", "")
-    IJ.run(imp, "Fill Holes", "")
-    IJ.run(imp, "Dilate", "")
-    IJ.run(imp, "Dilate", "")
-    IJ.run(imp, "Dilate", "")
-    IJ.run(imp, "Close-", "")
-    IJ.run(imp, "Erode", "")
-    IJ.run(imp, "Erode", "")
-    IJ.run(imp, "Erode", "")
-    IJ.run(imp, "Erode", "")
-    IJ.run(imp, "Open", "")
   }
 
   private def writeSummaries(config: BatchConfig, calibrations: Seq[Calibration.Sample]): Unit = {

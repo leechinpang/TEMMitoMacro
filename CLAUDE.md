@@ -119,7 +119,9 @@ quoting, mixed-calibration detection, and a synthetic 8-bit ellipse fixture
 generated at test time (`scala/src/test/scala/temmitomacro/SyntheticFixtures.scala`). The fixture is not
 a committed image. `scripts/compare-ijm-scala.sh` runs the current macro steps
 and the Scala port on that fixture and diffs Area, Perim., Major, Minor, and
-FormFactor.
+FormFactor. `scripts/train-empiar-10982.sh` fits an optional mask profile on
+the 100 TEM images in EMPIAR-10982. Pancreas rows are held out. The profile
+does not replace the macro unless `--profile` is passed.
 
 Still to add:
 - `tests/expected/`: committed particle CSV for the fixture, once the numbers are

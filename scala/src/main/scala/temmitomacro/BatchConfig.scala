@@ -8,7 +8,8 @@ final case class BatchConfig(
     inputDir: File,
     condition: String,
     suffix: String,
-    interactive: Boolean
+    interactive: Boolean,
+    segment: Option[MitoSegment.Params]
 ) {
   def inputPath: String = {
     val path = inputDir.getAbsolutePath
@@ -80,7 +81,21 @@ object BatchConfig {
         parsed.getOrElse("condition", "unspecified")
     }
 
-    Some(BatchConfig(inputDir, condition, suffix, interactive))
+    val segment = parsed.get("profile").map { path =>
+      val file = new File(path)
+      if (!file.isFile) {
+        ij.IJ.error("TEMMitoMacro", s"Profile not found: ${file.getAbsolutePath}")
+        return None
+      }
+      try MitoSegment.load(file)
+      catch {
+        case err: IllegalArgumentException =>
+          ij.IJ.error("TEMMitoMacro", err.getMessage)
+          return None
+      }
+    }
+
+    Some(BatchConfig(inputDir, condition, suffix, interactive, segment))
   }
 
   private def promptString(title: String, label: String, default: String): Option[String] = {
