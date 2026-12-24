@@ -16,8 +16,8 @@ against manual tracing.
 |---|---|
 | `ROIBatchGen-windows.ijm` | Interactive. Opens each image in a folder; user draws ROIs (press `t` to add each to ROI Manager); saves `ROIs/ROIs-<image>.zip`. |
 | `EM-MitoMorphMacr-windows.ijm` | Batch. Preprocesses each image, thresholds to a binary mask, loads the matching ROI zip, runs Analyze Particles per ROI, saves count masks and `<condition>-Results.csv`, then computes summary metrics (form factor, area-weighted FF, aspect ratio). |
-| `scala/` | Scala 2.13 port of the same two tools, built as a Fiji plugin JAR. Fiji Scala scripts are currently broken, so this is compiled code, not `.scala` scripts. |
-| `scripts/build-scala.sh` | Builds `dist/TEMMitoMacro-scala.jar` with scala-cli. |
+| `scala/` | sbt project for the same two tools, compiled with Scala 2.13.18. [sbt-imagej](https://github.com/jpsacha/sbt-imagej) 2.2.1 packages the plugin and can start a sandbox ImageJ (`sbt ijRun`). The JAR does not bundle Scala; Fiji supplies it. |
+| `scripts/build-scala.sh` | Runs `sbt package` and copies the thin JAR to `dist/TEMMitoMacro-scala.jar`. |
 | `README.md` | Short description; metrics follow Merrill, Flippo & Strack 2017. |
 | `TEMMitoMacro-fixes.patch` | Already applied (commit #2); kept only for reference. Don't re-apply. |
 
@@ -35,8 +35,9 @@ the same folder → per-particle CSV + summary printed to the Log window.
   `/Applications/Fiji/fiji --headless --console -macro file.ijm` on macOS. A small
   self-contained `.ijm` (no dialogs) runs this way, which is how to check a macro-language
   idiom before relying on it.
-- Scala plugin: `./scripts/build-scala.sh`, copy `dist/TEMMitoMacro-scala.jar` to
-  `Fiji/plugins`, then Plugins ▸ TEMMitoMacro. Headless measurement:
+- Scala plugin: JDK 17, 21, or 25, then `./scripts/build-scala.sh`. Copy
+  `dist/TEMMitoMacro-scala.jar` to `Fiji/plugins` and restart Fiji, or `cd scala && sbt ijRun`
+  for a sandbox ImageJ. Headless measurement:
   `./scripts/run-scala-headless.sh INPUT CONDITION .tif`. ROI Manager needs a display.
   On Linux with no `DISPLAY`, the runner uses `xvfb-run`. On macOS it runs `fiji` directly.
 - Keep the Scala port's preprocessing, threshold, morphology, size filter, and metric
@@ -115,7 +116,7 @@ Scala port, relative to those items:
 ## Testing
 Scala tests (`./scripts/test-scala.sh`): metric formulae, per-cell grouping, CSV
 quoting, mixed-calibration detection, and a synthetic 8-bit ellipse fixture
-generated at test time (`scala/test/SyntheticFixtures.scala`). The fixture is not
+generated at test time (`scala/src/test/scala/temmitomacro/SyntheticFixtures.scala`). The fixture is not
 a committed image. `scripts/compare-ijm-scala.sh` runs the current macro steps
 and the Scala port on that fixture and diffs Area, Perim., Major, Minor, and
 FormFactor.

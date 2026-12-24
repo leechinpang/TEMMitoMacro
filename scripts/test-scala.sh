@@ -3,10 +3,12 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=scala-env.sh
+source "$ROOT/scripts/scala-env.sh"
 
-if ! command -v scala-cli >/dev/null 2>&1; then
-  echo "scala-cli is required to run the Scala tests." >&2
+if ! command -v sbt >/dev/null 2>&1; then
+  echo "sbt is required to run the Scala tests." >&2
   exit 1
 fi
 
-scala-cli test "$ROOT/scala/src" "$ROOT/scala/test"
+(cd "$ROOT/scala" && sbt -batch test)

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Run the original EM-MitoMorph processing steps and the Scala port on the same
-# synthetic folder and compare particle measurements. Requires Fiji and scala-cli.
+# synthetic folder and compare particle measurements. Requires Fiji and sbt.
 # ROI Manager needs a display. Linux without DISPLAY uses xvfb-run. macOS Aqua
 # has no DISPLAY and no xvfb, so the launcher runs directly.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=scala-env.sh
+source "$ROOT/scripts/scala-env.sh"
 if [[ -z "${FIJI:-}" ]]; then
   if [[ -x /Applications/Fiji/fiji ]]; then
     FIJI=/Applications/Fiji/fiji
@@ -23,8 +25,8 @@ if ! command -v "$FIJI" >/dev/null 2>&1; then
   echo "Fiji launcher not found at $FIJI. Set FIJI=/path/to/fiji." >&2
   exit 1
 fi
-if ! command -v scala-cli >/dev/null 2>&1; then
-  echo "scala-cli is required." >&2
+if ! command -v sbt >/dev/null 2>&1; then
+  echo "sbt is required." >&2
   exit 1
 fi
 
@@ -33,8 +35,7 @@ if [[ ! -f "$ROOT/dist/TEMMitoMacro-scala.jar" ]]; then
 fi
 
 mkdir -p "$MACRO_DIR" "$SCALA_DIR" "$WORKDIR/plugins"
-scala-cli run "$ROOT/scala/src" "$ROOT/scala/test/SyntheticFixtures.scala" "$ROOT/scala/test/WriteFixtures.scala" \
-  --main-class temmitomacro.WriteFixtures -- "$MACRO_DIR" >/dev/null
+(cd "$ROOT/scala" && sbt -batch --error "Test/runMain temmitomacro.WriteFixtures $MACRO_DIR") >/dev/null
 cp -a "$MACRO_DIR/." "$SCALA_DIR/"
 
 # Headless stand-in for the interactive .ijm dialogs. Processing steps are copied

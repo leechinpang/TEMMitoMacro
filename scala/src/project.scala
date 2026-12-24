@@ -1,6 +1,0 @@
-//> using scala "2.13.10"
-//> using jvm "temurin:17"
-//> using dep "net.imagej:ij:1.54p"
-//> using test.dep "org.scalameta::munit::1.3.7"
-//> using option "-deprecation"
-//> using option "-feature"

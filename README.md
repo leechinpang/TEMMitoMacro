@@ -29,13 +29,21 @@ Particle Area, Perim., Major, Minor, and FormFactor are the same columns the mac
 
 ### Build
 
-Requires [scala-cli](https://scala-cli.virtuslab.org/) and a JDK:
+The Scala project uses [sbt](https://www.scala-sbt.org/) and [sbt-imagej](https://github.com/jpsacha/sbt-imagej) 2.2.1. It compiles with Scala 2.13.18 on JDK 17, 21, or 25. The plugin JAR does not bundle Scala or ImageJ. Fiji runs it with the Scala 2.13 library Fiji already ships.
 
 ```bash
 ./scripts/build-scala.sh
 ```
 
 Copy `dist/TEMMitoMacro-scala.jar` into `Fiji/plugins` and restart Fiji. The commands appear under **Plugins ▸ TEMMitoMacro**.
+
+To launch a sandbox ImageJ with the plugin installed:
+
+```bash
+cd scala && sbt ijRun
+```
+
+That writes `scala/sandbox/plugins/TEMMitoMacro/` and starts ImageJ. `sbt ijPrepareRun` only copies the jars.
 
 ### Headless batch measurement
 
