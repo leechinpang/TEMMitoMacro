@@ -32,4 +32,44 @@ class MorphologyMetricsSuite extends munit.FunSuite {
   test("empty particle list has no summary") {
     assertEquals(MorphologyMetrics.summarize(Seq.empty), None)
   }
+
+  test("per-cell summary does not pool mitochondria across cells") {
+    val rows = Seq(
+      MorphologyMetrics.LabeledParticle(
+        "a.tif",
+        1,
+        "c1",
+        MorphologyMetrics.Particle(10.0, 12.0, 6.0, 3.0)
+      ),
+      MorphologyMetrics.LabeledParticle(
+        "a.tif",
+        1,
+        "c1",
+        MorphologyMetrics.Particle(30.0, 22.0, 10.0, 4.0)
+      ),
+      MorphologyMetrics.LabeledParticle(
+        "b.tif",
+        1,
+        "c2",
+        MorphologyMetrics.Particle(5.0, 8.0, 4.0, 2.0)
+      )
+    )
+    val cells = MorphologyMetrics.summarizeByCell(rows)
+    assertEquals(cells.map(_.image), Seq("a.tif", "b.tif"))
+    assertEquals(cells.head.summary.nParticles, 2)
+    assertEquals(cells(1).summary.nParticles, 1)
+    assertEqualsDouble(cells(1).summary.area2, 1.0, 1e-12)
+    val pooled = MorphologyMetrics.summarize(rows.map(_.particle)).get
+    assert(pooled.nParticles != cells.head.summary.nParticles)
+  }
+
+  test("per-cell summary keeps ROI order within one image") {
+    val rows = Seq(
+      MorphologyMetrics.LabeledParticle("img", 2, "second", MorphologyMetrics.Particle(4.0, 8.0, 4.0, 2.0)),
+      MorphologyMetrics.LabeledParticle("img", 1, "first", MorphologyMetrics.Particle(9.0, 12.0, 6.0, 3.0))
+    )
+    val cells = MorphologyMetrics.summarizeByCell(rows)
+    assertEquals(cells.map(_.roi), Seq(2, 1))
+    assertEquals(cells.map(_.roiName), Seq("second", "first"))
+  }
 }

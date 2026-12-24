@@ -23,7 +23,9 @@ The Scala build keeps the original preprocessing, threshold, morphology, size fi
 - AR = major/minor
 - Area2 = mean(A²) / mean(A)²
 
-On a synthetic 8-bit fixture, particle Area, Perim., Major, Minor, and FormFactor matched the current `.ijm` pipeline.
+`exclude` is unchanged from the macro. Analyze Particles drops any object that touches the ROI border, so a ROI drawn tightly around one mitochondrion can miss it. Draw each ROI around the cell.
+
+Particle Area, Perim., Major, Minor, and FormFactor are the same columns the macro writes. The Scala results also store AspectRatio, Unit, PixelWidth, and PixelHeight on each particle. AspectRatio was already computed for the macro's Log line; it was not a Results column there. Adding these columns does not change the other measurements. The size filter is still in pixels. If a folder mixes magnifications, the run logs a warning and records it on the summary files; it still measures every image, as the macro does.
 
 ### Build
 
@@ -49,9 +51,14 @@ Outputs, matching the macros:
 
 - `<condition>-Results.csv`
 - `<condition>-Results with FF.csv`
-- `Count Masks/<image>-CountMask-<n>.tif`
+- `Count Masks/<image>-CountMask-<roi>.tif` (the number is the ROI index)
 
-The Scala run also writes `<condition>-Summary.csv` with the pooled summary that the macro prints to the Log. Pooling mitochondria across cells is still not the final statistic; aggregate per cell/animal downstream.
+The Scala run also writes:
+
+- `<condition>-PerCell.csv` — the same formulae, one row per image and ROI (the cell). This is the table to aggregate per animal.
+- `<condition>-Summary.csv` — the pooled mitochondrion mean the macro prints to the Log. The `Note` column says this is not the unit of analysis.
+
+Count masks are taken from the image id created by Analyze Particles, not from the window title.
 
 ### Tests
 

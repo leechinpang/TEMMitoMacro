@@ -2,7 +2,6 @@ package temmitomacro
 
 import ij.measure.ResultsTable
 import java.io.File
-import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 
 class EMMitoMorphIntegrationSuite extends munit.FunSuite {
@@ -19,7 +18,21 @@ class EMMitoMorphIntegrationSuite extends munit.FunSuite {
     assertEquals(table.size(), 3) // three ellipses, all inside the ROI and above 600 px
 
     val header = table.getHeadings
-    Seq("Condition", "Image", "ROI", "ROIName", "Area", "Perim.", "FormFactor").foreach { column =>
+    Seq(
+      "Condition",
+      "Image",
+      "ROI",
+      "ROIName",
+      "Area",
+      "Perim.",
+      "Major",
+      "Minor",
+      "FormFactor",
+      "AspectRatio",
+      "Unit",
+      "PixelWidth",
+      "PixelHeight"
+    ).foreach { column =>
       assert(header.contains(column), s"missing column $column in ${header.mkString(",")}")
     }
 
@@ -31,19 +44,49 @@ class EMMitoMorphIntegrationSuite extends munit.FunSuite {
       val area = table.getValue("Area", i)
       val perim = table.getValue("Perim.", i)
       val ff = table.getValue("FormFactor", i)
+      val ar = table.getValue("AspectRatio", i)
       assert(area >= 600.0, s"particle $i area $area is below the 600 pixel filter")
-      // Set Measurements uses decimal=5, so FormFactor is rounded in the table.
+      // Set Measurements uses decimal=5, so derived columns are rounded in the table.
       assertEqualsDouble(ff, MorphologyMetrics.formFactor(perim, area), 1e-5)
+      assertEqualsDouble(ar, table.getValue("Major", i) / table.getValue("Minor", i), 1e-5)
+      assertEqualsDouble(table.getValue("PixelWidth", i), 1.0, 0.0)
+      assertEqualsDouble(table.getValue("PixelHeight", i), 1.0, 0.0)
       i += 1
     }
 
     val summary = new File(dir, "control-Summary.csv")
-    assert(summary.isFile, "summary CSV should be written")
-    val summaryText = new String(Files.readAllBytes(summary.toPath), StandardCharsets.UTF_8)
-    assert(summaryText.contains("control"), summaryText)
+    val (summaryHeader, summaryRows) = Csv.read(summary)
+    assertEquals(summaryRows.length, 1)
+    assertEquals(summaryRows.head(summaryHeader.indexOf("Condition")), "control")
+    assertEquals(summaryRows.head(summaryHeader.indexOf("nParticles")), "3")
+    assert(summaryRows.head(summaryHeader.indexOf("Note")).contains("not the unit of analysis"))
+
+    val perCell = new File(dir, "control-PerCell.csv")
+    val (cellHeader, cellRows) = Csv.read(perCell)
+    assertEquals(cellRows.length, 1)
+    assertEquals(cellRows.head(cellHeader.indexOf("Image")), "cell-01")
+    assertEquals(cellRows.head(cellHeader.indexOf("ROI")), "1")
+    assertEquals(cellRows.head(cellHeader.indexOf("ROIName")), "cell-01")
+    assertEquals(cellRows.head(cellHeader.indexOf("nParticles")), "3")
+    assertEquals(cellRows.head(cellHeader.indexOf("CalibrationNote")), "")
 
     val countMask = new File(new File(dir, "Count Masks"), "cell-01-CountMask-1.tif")
     assert(countMask.isFile, s"missing ${countMask.getAbsolutePath}")
+  }
+
+  test("BlackBackground is restored when the run finishes") {
+    ImageJSupport.ensureImageJ()
+    val original = ImageJSupport.blackBackground
+    val dir = Files.createTempDirectory("temmito-scala-bb-").toFile
+    dir.deleteOnExit()
+    ImageJSupport.blackBackground = true
+    try {
+      SyntheticFixtures.writeConditionFolder(dir)
+      EMMitoMorph.run(Array("--input", dir.getAbsolutePath, "--condition", "control", "--suffix", ".tif"))
+      assertEquals(ImageJSupport.blackBackground, true)
+    } finally {
+      ImageJSupport.blackBackground = original
+    }
   }
 
   test("missing ROI zip skips the image") {

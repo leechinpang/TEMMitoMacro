@@ -1,22 +1,26 @@
 #!/usr/bin/env bash
 # Run the original EM-MitoMorph processing steps and the Scala port on the same
-# synthetic folder and compare particle measurements. Requires Fiji, xvfb-run,
-# and scala-cli. ROI Manager needs a display, so this uses xvfb rather than
-# Fiji --headless.
+# synthetic folder and compare particle measurements. Requires Fiji and scala-cli.
+# ROI Manager needs a display. Linux without DISPLAY uses xvfb-run. macOS Aqua
+# has no DISPLAY and no xvfb, so the launcher runs directly.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-FIJI="${FIJI:-/home/ubuntu/Fiji/fiji}"
+if [[ -z "${FIJI:-}" ]]; then
+  if [[ -x /Applications/Fiji/fiji ]]; then
+    FIJI=/Applications/Fiji/fiji
+  elif [[ -x /home/ubuntu/Fiji/fiji ]]; then
+    FIJI=/home/ubuntu/Fiji/fiji
+  else
+    FIJI=fiji
+  fi
+fi
 WORKDIR="${1:-$(mktemp -d)}"
 MACRO_DIR="$WORKDIR/macro"
 SCALA_DIR="$WORKDIR/scala"
 
-if [[ ! -e "$FIJI" ]]; then
+if ! command -v "$FIJI" >/dev/null 2>&1; then
   echo "Fiji launcher not found at $FIJI. Set FIJI=/path/to/fiji." >&2
-  exit 1
-fi
-if ! command -v xvfb-run >/dev/null 2>&1; then
-  echo "xvfb-run is required because ImageJ ROI Manager cannot start in true headless mode." >&2
   exit 1
 fi
 if ! command -v scala-cli >/dev/null 2>&1; then
@@ -117,10 +121,20 @@ saveAs("Results", input+condition+"-Results with FF.csv");
 eval("script", "System.exit(0);");
 EOF
 
-xvfb-run -a "$FIJI" --allow-multiple -macro "$WORKDIR/run-macro-headless.ijm"
+run_fiji() {
+  if [[ -n "${DISPLAY:-}" ]]; then
+    "$@"
+  elif command -v xvfb-run >/dev/null 2>&1; then
+    xvfb-run -a "$@"
+  else
+    "$@"
+  fi
+}
+
+run_fiji "$FIJI" --allow-multiple -macro "$WORKDIR/run-macro-headless.ijm"
 
 cp "$ROOT/dist/TEMMitoMacro-scala.jar" "$WORKDIR/plugins/"
-xvfb-run -a "$FIJI" --allow-multiple --plugins "$WORKDIR/plugins" \
+run_fiji "$FIJI" --allow-multiple --plugins "$WORKDIR/plugins" \
   --main-class temmitomacro.Main -- \
   mito --input "$SCALA_DIR" --condition control --suffix .tif
 

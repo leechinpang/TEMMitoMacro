@@ -4,7 +4,15 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-FIJI="${FIJI:-fiji}"
+if [[ -z "${FIJI:-}" ]]; then
+  if [[ -x /Applications/Fiji/fiji ]]; then
+    FIJI=/Applications/Fiji/fiji
+  elif [[ -x /home/ubuntu/Fiji/fiji ]]; then
+    FIJI=/home/ubuntu/Fiji/fiji
+  else
+    FIJI=fiji
+  fi
+fi
 INPUT="${1:-}"
 CONDITION="${2:-}"
 SUFFIX="${3:-.tif}"

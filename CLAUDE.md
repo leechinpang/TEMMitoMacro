@@ -37,11 +37,13 @@ the same folder → per-particle CSV + summary printed to the Log window.
   idiom before relying on it.
 - Scala plugin: `./scripts/build-scala.sh`, copy `dist/TEMMitoMacro-scala.jar` to
   `Fiji/plugins`, then Plugins ▸ TEMMitoMacro. Headless measurement:
-  `./scripts/run-scala-headless.sh INPUT CONDITION .tif`. ROI Manager needs a display,
-  so true `--headless` is not enough; use xvfb when no screen is available.
+  `./scripts/run-scala-headless.sh INPUT CONDITION .tif`. ROI Manager needs a display.
+  On Linux with no `DISPLAY`, the runner uses `xvfb-run`. On macOS it runs `fiji` directly.
 - Keep the Scala port's preprocessing, threshold, morphology, size filter, and metric
   formulae identical to the `.ijm` files unless a measurement change is intentional
-  and documented.
+  and documented. Extra columns (AspectRatio, Unit, PixelWidth, PixelHeight) and
+  `<condition>-PerCell.csv` do not replace the particle measurements. The size filter
+  stays `size=600-Infinity pixel`.
 
 ## Language and coding conventions (ImageJ macro language)
 - Build paths with `File.separator`; `getDirectory()` already returns a trailing
@@ -92,21 +94,35 @@ run on real images yet:
 8. The user's BlackBackground setting is saved at start and restored at the end
    (probe verified headless in Fiji 2.18: reports true/false correctly and restores).
 
-Still open:
+Still open in the `.ijm` macros:
 5. Results are cleared at start and rows carry Condition/Image/ROI/ROIName, but the
    summary metrics are only printed to the Log, not saved to a file.
 9. `exclude` drops particles touching the ROI border → bias if ROIs are drawn tightly.
-   Decide and document; it changes the numbers.
+   The Scala port keeps `exclude` so the numbers match the macro, and says so in
+   `README.md`. Changing it would change the numbers.
 10. Count-mask windows are still tracked by title (`"Mask-"+m`), against the
     convention above.
 11. If the macro aborts mid-run, BlackBackground stays false (restore is only at the end).
 
+Scala port, relative to those items:
+5. `<condition>-Summary.csv` is the pooled Log line. `<condition>-PerCell.csv` is one
+   row per image and ROI. Pooled mitochondria are still not the unit of analysis.
+10. Duplicates and count masks are taken from `WindowManager` ids (batch-mode ids
+   included), and the TIFF name uses the ROI index.
+11. `BlackBackground` and batch mode are restored in `finally`, including when the
+   run throws. Non-interactive runs set batch mode on.
+
 ## Testing
-No tests exist. Add:
-- `tests/fixtures/`: synthetic 8-bit image(s) with ellipses of known area/perimeter
-  at a known calibration, plus a matching ROI zip.
-- `tests/expected/`: expected CSV (area, perimeter, FF, AR within tolerance).
-- A headless runner script that runs the batch macro on fixtures and diffs output.
+Scala tests (`./scripts/test-scala.sh`): metric formulae, per-cell grouping, CSV
+quoting, mixed-calibration detection, and a synthetic 8-bit ellipse fixture
+generated at test time (`scala/test/SyntheticFixtures.scala`). The fixture is not
+a committed image. `scripts/compare-ijm-scala.sh` runs the current macro steps
+and the Scala port on that fixture and diffs Area, Perim., Major, Minor, and
+FormFactor.
+
+Still to add:
+- `tests/expected/`: committed particle CSV for the fixture, once the numbers are
+  confirmed against the macro on this machine.
 - A small manually-traced validation set of real beta-cell TEM images
   (segmentation agreement, e.g. Dice/IoU; metric agreement, e.g. Bland–Altman).
 

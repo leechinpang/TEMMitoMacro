@@ -60,6 +60,15 @@ object ImageJSupport {
     imp
   }
 
+  /** Window ids plus Interpreter batch-mode ids. ImageJ image ids are negative. */
+  def openImageIds(): Set[Int] =
+    Option(WindowManager.getIDList).map(_.toSet).getOrElse(Set.empty)
+
+  def imagesCreatedSince(before: Set[Int]): Seq[ImagePlus] = {
+    val ids = Option(WindowManager.getIDList).map(_.toSeq).getOrElse(Seq.empty)
+    ids.filterNot(before.contains).flatMap(id => Option(WindowManager.getImage(id)))
+  }
+
   def saveTiff(imp: ImagePlus, path: String): Unit = {
     val withExt = if (path.toLowerCase.endsWith(".tif") || path.toLowerCase.endsWith(".tiff")) path else path + ".tif"
     val ok = new FileSaver(imp).saveAsTiff(withExt)

@@ -33,6 +33,36 @@ object MorphologyMetrics {
   def aspectRatio(major: Double, minor: Double): Double =
     major / minor
 
+  final case class LabeledParticle(
+      image: String,
+      roi: Int,
+      roiName: String,
+      particle: Particle
+  )
+
+  final case class CellSummary(
+      image: String,
+      roi: Int,
+      roiName: String,
+      summary: Summary
+  )
+
+  /** One summary per image+ROI, in first-seen order. Cells are not pooled. */
+  def summarizeByCell(rows: Seq[LabeledParticle]): Seq[CellSummary] = {
+    val order = List.newBuilder[(String, Int)]
+    val seen = scala.collection.mutable.LinkedHashSet.empty[(String, Int)]
+    rows.foreach { row =>
+      val key = (row.image, row.roi)
+      if (seen.add(key)) order += key
+    }
+    order.result().flatMap { case (image, roi) =>
+      val group = rows.filter(row => row.image == image && row.roi == roi)
+      summarize(group.map(_.particle)).map { summary =>
+        CellSummary(image, roi, group.head.roiName, summary)
+      }
+    }
+  }
+
   def summarize(particles: Seq[Particle]): Option[Summary] = {
     if (particles.isEmpty) None
     else {
