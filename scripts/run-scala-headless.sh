@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Run the Scala EM-MitoMorph plugin. ROI Manager needs a display, so this wraps
+# Fiji in xvfb when no DISPLAY is available.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+FIJI="${FIJI:-fiji}"
+INPUT="${1:-}"
+CONDITION="${2:-}"
+SUFFIX="${3:-.tif}"
+
+if [[ -z "$INPUT" || -z "$CONDITION" ]]; then
+  echo "Usage: $0 INPUT_DIR CONDITION [SUFFIX]" >&2
+  exit 1
+fi
+if [[ ! -f "$ROOT/dist/TEMMitoMacro-scala.jar" ]]; then
+  "$ROOT/scripts/build-scala.sh"
+fi
+
+PLUGIN_DIR="$(mktemp -d)"
+trap 'rm -rf "$PLUGIN_DIR"' EXIT
+cp "$ROOT/dist/TEMMitoMacro-scala.jar" "$PLUGIN_DIR/"
+
+run_fiji() {
+  "$FIJI" --allow-multiple --plugins "$PLUGIN_DIR" \
+    --main-class temmitomacro.Main -- \
+    mito --input "$INPUT" --condition "$CONDITION" --suffix "$SUFFIX"
+}
+
+if [[ -z "${DISPLAY:-}" ]] && command -v xvfb-run >/dev/null 2>&1; then
+  xvfb-run -a "$FIJI" --allow-multiple --plugins "$PLUGIN_DIR" \
+    --main-class temmitomacro.Main -- \
+    mito --input "$INPUT" --condition "$CONDITION" --suffix "$SUFFIX"
+else
+  run_fiji
+fi
