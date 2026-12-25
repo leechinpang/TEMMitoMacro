@@ -16,6 +16,8 @@ against manual tracing.
 |---|---|
 | `ROIBatchGen-windows.ijm` | Interactive. Opens each image in a folder; user draws ROIs (press `t` to add each to ROI Manager); saves `ROIs/ROIs-<image>.zip`. |
 | `EM-MitoMorphMacr-windows.ijm` | Batch. Preprocesses each image, thresholds to a binary mask, loads the matching ROI zip, runs Analyze Particles per ROI, saves count masks and `<condition>-Results.csv`, then computes summary metrics (form factor, area-weighted FF, aspect ratio). |
+| `scala/` | Scala 2.13 port of the same two tools, built as a Fiji plugin JAR. Fiji Scala scripts are currently broken, so this is compiled code, not `.scala` scripts. |
+| `scripts/build-scala.sh` | Builds `dist/TEMMitoMacro-scala.jar` with scala-cli. |
 | `README.md` | Short description; metrics follow Merrill, Flippo & Strack 2017. |
 | `TEMMitoMacro-fixes.patch` | Already applied (commit #2); kept only for reference. Don't re-apply. |
 
@@ -33,6 +35,13 @@ the same folder → per-particle CSV + summary printed to the Log window.
   `/Applications/Fiji/fiji --headless --console -macro file.ijm` on macOS. A small
   self-contained `.ijm` (no dialogs) runs this way, which is how to check a macro-language
   idiom before relying on it.
+- Scala plugin: `./scripts/build-scala.sh`, copy `dist/TEMMitoMacro-scala.jar` to
+  `Fiji/plugins`, then Plugins ▸ TEMMitoMacro. Headless measurement:
+  `./scripts/run-scala-headless.sh INPUT CONDITION .tif`. ROI Manager needs a display,
+  so true `--headless` is not enough; use xvfb when no screen is available.
+- Keep the Scala port's preprocessing, threshold, morphology, size filter, and metric
+  formulae identical to the `.ijm` files unless a measurement change is intentional
+  and documented.
 
 ## Language and coding conventions (ImageJ macro language)
 - Build paths with `File.separator`; `getDirectory()` already returns a trailing
@@ -86,18 +95,22 @@ run on real images yet:
 Still open:
 5. Results are cleared at start and rows carry Condition/Image/ROI/ROIName, but the
    summary metrics are only printed to the Log, not saved to a file.
+   The Scala port writes `<condition>-Summary.csv` as well as printing the Log summary.
 9. `exclude` drops particles touching the ROI border → bias if ROIs are drawn tightly.
    Decide and document; it changes the numbers.
 10. Count-mask windows are still tracked by title (`"Mask-"+m`), against the
-    convention above.
+    convention above. The Scala port tracks duplicates and count masks by image ID.
 11. If the macro aborts mid-run, BlackBackground stays false (restore is only at the end).
 
 ## Testing
-No tests exist. Add:
+The Scala port has unit tests for the metric formulae and an integration test on a
+synthetic 8-bit fixture (`./scripts/test-scala.sh`). Compare Scala output with the
+current macro processing steps using `./scripts/compare-ijm-scala.sh`.
+Still needed:
 - `tests/fixtures/`: synthetic 8-bit image(s) with ellipses of known area/perimeter
-  at a known calibration, plus a matching ROI zip.
+  at a known calibration, plus a matching ROI zip, for the original macros.
 - `tests/expected/`: expected CSV (area, perimeter, FF, AR within tolerance).
-- A headless runner script that runs the batch macro on fixtures and diffs output.
+- A headless runner script that runs the original batch macro on fixtures and diffs output.
 - A small manually-traced validation set of real beta-cell TEM images
   (segmentation agreement, e.g. Dice/IoU; metric agreement, e.g. Bland–Altman).
 

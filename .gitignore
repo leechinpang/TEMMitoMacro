@@ -1,0 +1,9 @@
+.scala-build/
+.bsp/
+.metals/
+.bloop/
+dist/
+*.class
+target/
+project/target/
+project/project/
