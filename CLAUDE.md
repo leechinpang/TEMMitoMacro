@@ -95,18 +95,22 @@ run on real images yet:
 Still open:
 5. Results are cleared at start and rows carry Condition/Image/ROI/ROIName, but the
    summary metrics are only printed to the Log, not saved to a file.
+   The Scala port writes `<condition>-Summary.csv` as well as printing the Log summary.
 9. `exclude` drops particles touching the ROI border → bias if ROIs are drawn tightly.
    Decide and document; it changes the numbers.
 10. Count-mask windows are still tracked by title (`"Mask-"+m`), against the
-    convention above.
+    convention above. The Scala port tracks duplicates and count masks by image ID.
 11. If the macro aborts mid-run, BlackBackground stays false (restore is only at the end).
 
 ## Testing
-No tests exist. Add:
+The Scala port has unit tests for the metric formulae and an integration test on a
+synthetic 8-bit fixture (`./scripts/test-scala.sh`). Compare Scala output with the
+current macro processing steps using `./scripts/compare-ijm-scala.sh`.
+Still needed:
 - `tests/fixtures/`: synthetic 8-bit image(s) with ellipses of known area/perimeter
-  at a known calibration, plus a matching ROI zip.
+  at a known calibration, plus a matching ROI zip, for the original macros.
 - `tests/expected/`: expected CSV (area, perimeter, FF, AR within tolerance).
-- A headless runner script that runs the batch macro on fixtures and diffs output.
+- A headless runner script that runs the original batch macro on fixtures and diffs output.
 - A small manually-traced validation set of real beta-cell TEM images
   (segmentation agreement, e.g. Dice/IoU; metric agreement, e.g. Bland–Altman).
 

@@ -10,6 +10,7 @@ trap 'rm -rf "$STAGE"' EXIT
 
 mkdir -p "$OUT_DIR"
 
+export PATH="${HOME}/.local/share/coursier/bin:${PATH}"
 if ! command -v scala-cli >/dev/null 2>&1; then
   echo "scala-cli is required to build the Scala plugin." >&2
   exit 1
@@ -36,4 +37,5 @@ mkdir -p "$STAGE/unpacked"
 
 echo "Wrote $OUT_JAR"
 echo "Copy it into Fiji/plugins and restart Fiji, or run:"
-echo "  fiji --headless --plugins $OUT_DIR --main-class temmitomacro.Main -- mito --input DIR --condition NAME"
+echo "  fiji --allow-multiple --plugins $OUT_DIR --main-class temmitomacro.Main -- mito --input DIR --condition NAME"
+echo "ROI Manager needs a display; use xvfb-run if the session has no screen."

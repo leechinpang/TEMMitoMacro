@@ -6,19 +6,26 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-FIJI="${FIJI:-/home/ubuntu/Fiji/fiji}"
+FIJI="${FIJI:-fiji}"
 WORKDIR="${1:-$(mktemp -d)}"
 MACRO_DIR="$WORKDIR/macro"
 SCALA_DIR="$WORKDIR/scala"
 
-if [[ ! -e "$FIJI" ]]; then
-  echo "Fiji launcher not found at $FIJI. Set FIJI=/path/to/fiji." >&2
+if [[ -x "$FIJI" ]]; then
+  :
+elif command -v "$FIJI" >/dev/null 2>&1; then
+  FIJI="$(command -v "$FIJI")"
+elif [[ -x /home/ubuntu/Fiji/fiji ]]; then
+  FIJI="/home/ubuntu/Fiji/fiji"
+else
+  echo "Fiji launcher not found. Set FIJI=/path/to/fiji." >&2
   exit 1
 fi
 if ! command -v xvfb-run >/dev/null 2>&1; then
   echo "xvfb-run is required because ImageJ ROI Manager cannot start in true headless mode." >&2
   exit 1
 fi
+export PATH="${HOME}/.local/share/coursier/bin:${PATH}"
 if ! command -v scala-cli >/dev/null 2>&1; then
   echo "scala-cli is required." >&2
   exit 1

@@ -11,7 +11,7 @@ class EMMitoMorphIntegrationSuite extends munit.FunSuite {
     dir.deleteOnExit()
     SyntheticFixtures.writeConditionFolder(dir)
 
-    EMMitoMorph.run(Array("--input", dir.getAbsolutePath, "--condition", "control", "--suffix", ".tif"))
+    assert(EMMitoMorph.run(Array("--input", dir.getAbsolutePath, "--condition", "control", "--suffix", ".tif")))
 
     val results = new File(dir, "control-Results with FF.csv")
     assert(results.isFile, s"missing ${results.getAbsolutePath}")
@@ -53,11 +53,66 @@ class EMMitoMorphIntegrationSuite extends munit.FunSuite {
     val zip = new File(new File(dir, "ROIs"), "ROIs-cell-01.zip")
     assert(zip.delete())
 
-    EMMitoMorph.run(Array("--input", dir.getAbsolutePath, "--condition", "skip", "--suffix", ".tif"))
+    assert(EMMitoMorph.run(Array("--input", dir.getAbsolutePath, "--condition", "skip", "--suffix", ".tif")))
     val results = new File(dir, "skip-Results with FF.csv")
-    if (results.isFile) {
-      val table = ResultsTable.open(results.getAbsolutePath)
-      assertEquals(table.size(), 0)
+    assert(results.isFile, "summary pass still writes the FF results file")
+    val table = ResultsTable.open(results.getAbsolutePath)
+    assertEquals(table.size(), 0)
+  }
+
+  test("count-mask names follow ROI index and unrelated images stay open") {
+    val dir = Files.createTempDirectory("temmito-scala-rois-").toFile
+    dir.deleteOnExit()
+    SyntheticFixtures.writeConditionFolder(dir)
+
+    val rm = ImageJSupport.roiManager()
+    rm.reset()
+    val empty = new ij.gui.OvalRoi(4, 4, 20, 20)
+    empty.setName("empty-roi")
+    val cell = new ij.gui.OvalRoi(2, 2, 508, 508)
+    cell.setName("cell-01")
+    rm.addRoi(empty)
+    rm.addRoi(cell)
+    rm.runCommand("Save", new File(new File(dir, "ROIs"), "ROIs-cell-01.zip").getAbsolutePath)
+    rm.reset()
+
+    val unrelated = new ij.ImagePlus("keep-me", new ij.process.ByteProcessor(8, 8))
+    unrelated.show()
+    val keepId = unrelated.getID
+    try {
+      assert(EMMitoMorph.run(Array("--input", dir.getAbsolutePath, "--condition", "control", "--suffix", ".tif")))
+      assert(ij.WindowManager.getImage(keepId) != null, "batch run closed an unrelated image")
+
+      val first = new File(new File(dir, "Count Masks"), "cell-01-CountMask-1.tif")
+      val second = new File(new File(dir, "Count Masks"), "cell-01-CountMask-2.tif")
+      assert(first.isFile, "missing count mask for ROI 1")
+      assert(second.isFile, "missing count mask for ROI 2")
+
+      val table = ResultsTable.open(new File(dir, "control-Results with FF.csv").getAbsolutePath)
+      assert(table.size() > 0)
+      var i = 0
+      while (i < table.size()) {
+        assertEqualsDouble(table.getValue("ROI", i), 2.0, 0.0)
+        assertEquals(table.getStringValue("ROIName", i), "cell-01")
+        i += 1
+      }
+    } finally {
+      ImageJSupport.closeImage(unrelated)
+    }
+  }
+
+  test("restores the BlackBackground preference after a batch run") {
+    val dir = Files.createTempDirectory("temmito-scala-bb-").toFile
+    dir.deleteOnExit()
+    SyntheticFixtures.writeConditionFolder(dir)
+    ImageJSupport.ensureImageJ()
+    val original = ImageJSupport.blackBackground
+    try {
+      ImageJSupport.blackBackground = true
+      assert(EMMitoMorph.run(Array("--input", dir.getAbsolutePath, "--condition", "control", "--suffix", ".tif")))
+      assert(ImageJSupport.blackBackground, "BlackBackground was not restored")
+    } finally {
+      ImageJSupport.blackBackground = original
     }
   }
 }
