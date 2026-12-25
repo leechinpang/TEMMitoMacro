@@ -98,11 +98,12 @@ run on real images yet:
 Still open in the `.ijm` macros:
 5. Results are cleared at start and rows carry Condition/Image/ROI/ROIName, but the
    summary metrics are only printed to the Log, not saved to a file.
+   The Scala port writes `<condition>-Summary.csv` as well as printing the Log summary.
 9. `exclude` drops particles touching the ROI border → bias if ROIs are drawn tightly.
    The Scala port keeps `exclude` so the numbers match the macro, and says so in
    `README.md`. Changing it would change the numbers.
 10. Count-mask windows are still tracked by title (`"Mask-"+m`), against the
-    convention above.
+    convention above. The Scala port tracks duplicates and count masks by image ID.
 11. If the macro aborts mid-run, BlackBackground stays false (restore is only at the end).
 
 Scala port, relative to those items:

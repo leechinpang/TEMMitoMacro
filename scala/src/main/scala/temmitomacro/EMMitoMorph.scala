@@ -10,13 +10,13 @@ import scala.collection.mutable.ListBuffer
 object EMMitoMorph {
 
 
-  def run(args: Array[String]): Unit = {
+  def run(args: Array[String]): Boolean = {
     ImageJSupport.ensureImageJ()
     val config = BatchConfig.fromArgsOrDialog(
       args,
       askCondition = true,
       dialogTitle = "Input directory"
-    ).getOrElse(return)
+    ).getOrElse(return false)
 
     IJ.log("Input folder = " + config.inputPath)
     new File(config.inputDir, "Count Masks").mkdirs()
@@ -26,9 +26,11 @@ object EMMitoMorph {
 
     val origBlackBackground = ImageJSupport.blackBackground
     val origBatch = Interpreter.isBatchMode
+    val openedAtStart = ImageJSupport.currentImageIds
     // Off-screen when arguments were supplied. WindowManager.getIDList still
     // includes Interpreter batch-mode images, so masks are tracked by id.
-    if (!config.interactive) Interpreter.batchMode = true
+    val interactive = config.guiAvailable && !config.fromCli
+    if (!interactive) Interpreter.batchMode = true
     val params = config.segment.getOrElse(MitoSegment.Macro)
     if (config.segment.isDefined) {
       IJ.log(
@@ -42,15 +44,16 @@ object EMMitoMorph {
       }
       writeSummaries(config, calibrations.toSeq)
       Option(ResultsTable.getResultsTable).foreach(_.reset())
-      if (config.interactive) {
+      if (interactive) {
         IJ.showMessage(
           "Folder processing finished!",
           s"All the images in the folder for <${config.condition}> have been processed and analysed."
         )
       }
+      true
     } finally {
       try {
-        ImageJSupport.closeAllImages()
+        ImageJSupport.closeImages(ImageJSupport.currentImageIds.diff(openedAtStart))
       } finally {
         ImageJSupport.blackBackground = origBlackBackground
         Interpreter.batchMode = origBatch
@@ -71,12 +74,14 @@ object EMMitoMorph {
       return None
     }
 
+    val openedIds = ImageJSupport.currentImageIds
     val opened = IJ.openImage(file.getAbsolutePath)
     if (opened == null) {
       IJ.log(s"${file.getName} skipped: could not open image.")
       return None
     }
     opened.show()
+    try {
     IJ.log(opened.getTitle + " is being processed.")
     val cal = opened.getCalibration
     val calibration = Calibration.Sample(
@@ -139,7 +144,7 @@ object EMMitoMorph {
       i += 1
     }
 
-    val resultsCsv = new File(config.inputDir, s"${config.condition}-Results.csv")
+    val resultsCsv = new File(config.inputDir, s"${config.safeCondition}-Results.csv")
     IJ.saveAs("Results", resultsCsv.getAbsolutePath)
 
     duplicates.result().foreach(ImageJSupport.closeImage)
@@ -154,8 +159,10 @@ object EMMitoMorph {
     }
 
     rm.reset()
-    ImageJSupport.closeAllImages()
     Some(calibration)
+    } finally {
+      ImageJSupport.closeImages(ImageJSupport.currentImageIds.diff(openedIds))
+    }
   }
 
   private def labelNewRows(
@@ -222,7 +229,7 @@ object EMMitoMorph {
 
     writePerCellCsv(config, MorphologyMetrics.summarizeByCell(labeled), measured, mixed)
 
-    val withFf = new File(config.inputDir, s"${config.condition}-Results with FF.csv")
+    val withFf = new File(config.inputDir, s"${config.safeCondition}-Results with FF.csv")
     IJ.saveAs("Results", withFf.getAbsolutePath)
   }
 
@@ -264,7 +271,7 @@ object EMMitoMorph {
       measured: Seq[MeasuredRow],
       mixed: Option[String]
   ): Unit = {
-    val file = new File(config.inputDir, s"${config.condition}-PerCell.csv")
+    val file = new File(config.inputDir, s"${config.safeCondition}-PerCell.csv")
     val note = mixed.map(msg => "MIXED CALIBRATION: " + msg).getOrElse("")
     val rows = cells.map { cell =>
       val example = measured.find { row =>
@@ -314,7 +321,7 @@ object EMMitoMorph {
       summary: MorphologyMetrics.Summary,
       mixed: Option[String]
   ): Unit = {
-    val file = new File(config.inputDir, s"${config.condition}-Summary.csv")
+    val file = new File(config.inputDir, s"${config.safeCondition}-Summary.csv")
     val note = mixed match {
       case Some(msg) =>
         "pooled across mitochondria; not the unit of analysis. Use PerCell.csv, then aggregate per animal. MIXED CALIBRATION: " + msg

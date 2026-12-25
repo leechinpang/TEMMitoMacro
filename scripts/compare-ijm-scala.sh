@@ -21,7 +21,11 @@ WORKDIR="${1:-$(mktemp -d)}"
 MACRO_DIR="$WORKDIR/macro"
 SCALA_DIR="$WORKDIR/scala"
 
-if ! command -v "$FIJI" >/dev/null 2>&1; then
+if [[ -x "$FIJI" ]]; then
+  :
+elif command -v "$FIJI" >/dev/null 2>&1; then
+  FIJI="$(command -v "$FIJI")"
+else
   echo "Fiji launcher not found at $FIJI. Set FIJI=/path/to/fiji." >&2
   exit 1
 fi

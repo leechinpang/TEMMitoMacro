@@ -53,7 +53,7 @@ ROI drawing still needs the Fiji GUI. After `ROIs/ROIs-<image>.zip` files exist:
 ./scripts/run-scala-headless.sh /path/to/condition/folder control .tif
 ```
 
-ImageJ ROI Manager cannot start in true `--headless` mode, so this runner uses `xvfb-run` when no display is available.
+ImageJ ROI Manager cannot start in true `--headless` mode, so this runner uses `xvfb-run` when no display is available. The batch run closes only the images it opened.
 
 Outputs, matching the macros:
 

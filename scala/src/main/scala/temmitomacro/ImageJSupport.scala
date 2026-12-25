@@ -7,12 +7,14 @@ import ij.Prefs
 import ij.WindowManager
 import ij.io.FileSaver
 import ij.plugin.frame.RoiManager
+import java.awt.GraphicsEnvironment
 import java.io.File
 
 object ImageJSupport {
   def ensureImageJ(): Unit = {
     if (IJ.getInstance() == null) {
-      new ImageJ(ImageJ.NO_SHOW)
+      if (GraphicsEnvironment.isHeadless) new ImageJ(ImageJ.NO_SHOW)
+      else new ImageJ()
     }
   }
 
@@ -42,14 +44,14 @@ object ImageJSupport {
     }
   }
 
-  def closeAllImages(): Unit = {
-    WindowManager.getIDList match {
-      case null => ()
-      case ids =>
-        ids.foreach { id =>
-          closeImage(WindowManager.getImage(id))
-        }
+  def closeImages(ids: Iterable[Int]): Unit = {
+    ids.foreach { id =>
+      closeImage(WindowManager.getImage(id))
     }
+  }
+
+  def currentImageIds: Set[Int] = {
+    Option(WindowManager.getIDList).map(_.toSet).getOrElse(Set.empty)
   }
 
   def imageById(id: Int): ImagePlus = {

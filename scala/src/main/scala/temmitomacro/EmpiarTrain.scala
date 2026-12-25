@@ -92,7 +92,7 @@ object EmpiarTrain {
     } finally {
       ImageJSupport.blackBackground = origBlack
       Interpreter.batchMode = origBatch
-      ImageJSupport.closeAllImages()
+      ImageJSupport.closeImages(ImageJSupport.currentImageIds)
     }
   }
 
