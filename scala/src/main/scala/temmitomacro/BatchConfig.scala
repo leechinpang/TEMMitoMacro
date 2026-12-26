@@ -74,42 +74,49 @@ object BatchConfig {
     }
 
     val suffix = parsed.get("suffix") match {
-      case Some(value) => value
+      case Some(value) => Some(value)
       case None if guiAvailable && !fromCli =>
-        promptString("File type", "File suffix: ", ".tif").getOrElse(return None)
-      case None => ".tif"
+        promptString("File type", "File suffix: ", ".tif")
+      case None => Some(".tif")
     }
 
     val condition = parsed.get("condition") match {
-      case Some(value) => value
+      case Some(value) => Some(value)
       case None if askCondition && guiAvailable && !fromCli =>
         promptString(
           "Indicate Condition",
           "Experimental condition in this folder",
           "control or treatment?"
-        ).getOrElse(return None)
+        )
       case None if askCondition =>
         fail(cli = true, "This run needs --condition NAME")
-        return None
+        None
       case None =>
-        parsed.getOrElse("condition", "unspecified")
+        Some(parsed.getOrElse("condition", "unspecified"))
     }
 
-    val segment = parsed.get("profile").map { path =>
-      val file = new File(path)
-      if (!file.isFile) {
-        fail(fromCli || !guiAvailable, s"Profile not found: ${file.getAbsolutePath}")
-        return None
-      }
-      try MitoSegment.load(file)
-      catch {
-        case err: IllegalArgumentException =>
-          fail(fromCli || !guiAvailable, err.getMessage)
-          return None
-      }
+    val segment = parsed.get("profile") match {
+      case None => Some(None)
+      case Some(path) =>
+        val file = new File(path)
+        if (!file.isFile) {
+          fail(fromCli || !guiAvailable, s"Profile not found: ${file.getAbsolutePath}")
+          None
+        } else {
+          try Some(Some(MitoSegment.load(file)))
+          catch {
+            case err: IllegalArgumentException =>
+              fail(fromCli || !guiAvailable, err.getMessage)
+              None
+          }
+        }
     }
 
-    Some(BatchConfig(inputDir, condition, suffix, guiAvailable, fromCli, segment))
+    for {
+      suffixValue <- suffix
+      conditionValue <- condition
+      segmentValue <- segment
+    } yield BatchConfig(inputDir, conditionValue, suffixValue, guiAvailable, fromCli, segmentValue)
   }
 
   private def promptString(title: String, label: String, default: String): Option[String] = {

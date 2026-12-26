@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# JDK for this sbt build. Scala 2.13.18 runs on 17, 21, and 25.
+# JDK for this sbt build. Scala 3.3.6 runs on 17, 21, and 25.
 # Fiji's bundled JDK is used when the default java is older than that.
 
 scala_env_java_major() {

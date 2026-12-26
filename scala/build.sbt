@@ -2,12 +2,13 @@ name := "TEMMitoMacro"
 organization := "temmitomacro"
 version := "0.1.0"
 
-// Compile with 2.13.18. Scala 2.13.10 cannot read the JDK 21 class files that
-// current sbt uses for the compiler bridge. The plugin JAR does not bundle
-// Scala or ij.jar. Fiji 2.18 runs it on scala-library 2.13.10, which is binary
-// compatible for this code. sbt-imagej keeps ij.jar out of the sandbox plugins
+// Compile with 3.3.6. Scala 3.3.0 cannot read the JDK 21 and JDK 25 class
+// files ("bad constant pool index"). 3.3.6 is the Scala 3 on PATH and the
+// first 3.3 patch whose JDK 25 notes list this JDK. The plugin JAR does not
+// bundle Scala or ij.jar. Fiji 2.18 runs it on scala3-library 3.3.0, the
+// same 3.3 LTS line. sbt-imagej keeps ij.jar out of the sandbox plugins
 // directory; Fiji already provides ImageJ and Scala.
-scalaVersion := "2.13.18"
+scalaVersion := "3.3.6"
 
 libraryDependencies += "net.imagej" % "ij" % "1.54p"
 libraryDependencies += "org.scalameta" %% "munit" % "1.3.7" % Test

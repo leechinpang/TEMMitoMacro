@@ -29,7 +29,7 @@ Particle Area, Perim., Major, Minor, and FormFactor are the same columns the mac
 
 ### Build
 
-The Scala project uses [sbt](https://www.scala-sbt.org/) and [sbt-imagej](https://github.com/jpsacha/sbt-imagej) 2.2.1. It compiles with Scala 2.13.18 on JDK 17, 21, or 25. The plugin JAR does not bundle Scala or ImageJ. Fiji runs it with the Scala 2.13 library Fiji already ships.
+The Scala project uses [sbt](https://www.scala-sbt.org/) and [sbt-imagej](https://github.com/jpsacha/sbt-imagej) 2.2.1. It compiles with Scala 3.3.6 on JDK 17, 21, or 25. The plugin JAR does not bundle Scala or ImageJ. Fiji runs it with the Scala 3.3.0 library Fiji already ships.
 
 ```bash
 ./scripts/build-scala.sh

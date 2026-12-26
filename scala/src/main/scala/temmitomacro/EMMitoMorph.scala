@@ -23,7 +23,10 @@ object EMMitoMorph {
       args,
       askCondition = true,
       dialogTitle = "Input directory"
-    ).getOrElse(return false)
+    ) match {
+      case Some(value) => value
+      case None        => return false
+    }
 
     IJ.log("Input folder = " + config.inputPath)
     new File(config.inputDir, "Count Masks").mkdirs()
