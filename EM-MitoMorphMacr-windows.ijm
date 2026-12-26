@@ -10,11 +10,20 @@ Dialog.create("Indicate Condition");
 Dialog.addString("Experimental condition in this folder", "control or treatment?");
 Dialog.show();
 condition = Dialog.getString();
+// Condition labels become file names; keep them inside the input folder.
+safeCondition = replace(condition, "/", "_");
+safeCondition = replace(safeCondition, "\\", "_");
+if (safeCondition == "") safeCondition = "condition";
  
 Dialog.create("File type");
 Dialog.addString("File suffix: ", ".tif", 5);
 Dialog.show();
 suffix = Dialog.getString();
+
+// saveAs("Results") writes nothing when the table is empty, so delete the previous
+// CSVs first. A re-run that measures no particles then cannot leave old rows.
+File.delete(input+safeCondition+"-Results.csv");
+File.delete(input+safeCondition+"-Results with FF.csv");
 
 processFolder(input);
 
@@ -55,6 +64,7 @@ function processFile(input, file) {
 	}
 
 	open(input+file);
+	openedId = getImageID();
 	title = getTitle();
 	print(title+ " is being processed.");
 
@@ -80,6 +90,7 @@ function processFile(input, file) {
 	run("Erode");
 	run("Open");
 	rename("Mask");
+	maskId = openedId;
 
 	//Open up the corresponding ROIs file for the image.
 	//Duplicate out each ROI from the mask as a new image. Analyse those particles.
@@ -89,18 +100,25 @@ function processFile(input, file) {
 
 
 	//Duplicate out each ROI from the mask as a new image. Analyse those particles. Generate count masks of those particles.
+	// Track duplicates and count masks by image id. Window titles such as Mask-1 can collide with an image the user already has open.
 	n = roiManager("Count");
+	dupIds = newArray(n);
+	countIds = newArray(n);
 	for (i = 0; i < n; ++i) {
 		m=i+1;
-		selectWindow("Mask");
+		selectImage(maskId);
 		roiManager("Select", i);
 		roiName = call("ij.plugin.frame.RoiManager.getName", i);
 		//run("Duplicate...", "title=Mask-"+i"");
 		run("Duplicate...", " ");
-		selectWindow("Mask-"+m+"");
+		dupIds[i] = getImageID();
+		selectImage(dupIds[i]);
 		//run("Analyze Particles...", "size=500-Infinity circularity=0.40-1.00 show=[Overlay Masks] display exclude");
 		firstRow = nResults;
  		run("Analyze Particles...", "size=600-Infinity pixel show=[Count Masks] display exclude"); //measures particles >600 pixels (the 'pixel' keyword keeps this in pixels even if the image is calibrated) - excludes remaining background
+ 		countId = getImageID();
+ 		if (countId == dupIds[i]) countIds[i] = 0;
+ 		else countIds[i] = countId;
  		//label each new row so it can be traced back to its image and ROI (cell)
  		for (r = firstRow; r < nResults; r++) {
  			setResult("Condition", r, condition);
@@ -110,24 +128,29 @@ function processFile(input, file) {
  		}
  		updateResults();
 	}
-	saveAs("Results", input+condition+"-Results.csv"); //saves the results table with all the measurements for each particle in each ROI for each file processed so far.
+	saveAs("Results", input+safeCondition+"-Results.csv"); //saves the results table with all the measurements for each particle in each ROI for each file processed so far.
 	wait(1000);
 	
 	//Closes the ROI windows from an image. Saves the new count masks as tiffs
 	for (i = 0; i < n; ++i) {
-		m=i+1;		
-		selectWindow("Mask-"+m+"");
-		run("Close"); 	
-		selectWindow("Count Masks of Mask-"+m+"");
-		run("3-3-2 RGB");
-		saveAs("tiff", input+"Count Masks"+File.separator+image+"-CountMask-"+m);
+		m=i+1;
+		selectImage(dupIds[i]);
+		run("Close");
+		if (countIds[i] != 0) {
+			selectImage(countIds[i]);
+			run("3-3-2 RGB");
+			saveAs("tiff", input+"Count Masks"+File.separator+image+"-CountMask-"+m);
+			selectImage(countIds[i]);
+			if (isOpen(countIds[i])) close();
+		}
 	}
 
 	wait(1000);
 
-	//clear and close the ROImanager and all open images
+	// Close only the images this file opened. Leave any other Fiji windows alone.
 	roiManager("reset"); //safe when the ROI Manager is empty, unlike roiManager("delete")
-	close("*");
+	selectImage(maskId);
+	close();
 }
 
 //This section calculates parameters for mitochondrial morphology measurments, based on the measurements put out in the Results table
@@ -168,7 +191,7 @@ if (nParticles == 0) {
 	print(condition+ " average measurements:" + "\t" + nParticles + "\t" + mean_a + "\t" + a2 + "\t" + awff + "\t" + mean_ff + "\t" + mean_ar);
 }
 
-saveAs("Results", input+condition+"-Results with FF.csv"); //saves the results table with all the measurements for each particle in each ROI for each file in the folder.
+saveAs("Results", input+safeCondition+"-Results with FF.csv"); //saves the results table with all the measurements for each particle in each ROI for each file in the folder.
 
 
 //tidy up and confirm finished!

@@ -71,6 +71,18 @@ object ImageJSupport {
     ids.filterNot(before.contains).flatMap(id => Option(WindowManager.getImage(id)))
   }
 
+  /** ImageJ ids decrease as images are created, so the newest id is the minimum.
+    * A title prefix wins when one command opens more than one image.
+    */
+  def imageCreatedSince(before: Set[Int], titlePrefix: String = ""): Option[ImagePlus] = {
+    val created = imagesCreatedSince(before)
+    val preferred =
+      if (titlePrefix.isEmpty) Seq.empty
+      else created.filter(imp => Option(imp.getTitle).exists(_.startsWith(titlePrefix)))
+    val pool = if (preferred.nonEmpty) preferred else created
+    if (pool.isEmpty) None else Some(pool.minBy(_.getID))
+  }
+
   def saveTiff(imp: ImagePlus, path: String): Unit = {
     val withExt = if (path.toLowerCase.endsWith(".tif") || path.toLowerCase.endsWith(".tiff")) path else path + ".tif"
     val ok = new FileSaver(imp).saveAsTiff(withExt)

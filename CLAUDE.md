@@ -94,6 +94,10 @@ run on real images yet:
 7. Neither macro recurses into subfolders; use one folder per condition.
 8. The user's BlackBackground setting is saved at start and restored at the end
    (probe verified headless in Fiji 2.18: reports true/false correctly and restores).
+10. Count-mask windows were tracked by title (`"Mask-"+m`). The macro now tracks
+    duplicates and count masks by image id, and closes only the images that file opened.
+    A re-run deletes the previous `<condition>-Results.csv` files first, because
+    `saveAs("Results")` writes nothing when the table is empty.
 
 Still open in the `.ijm` macros:
 5. Results are cleared at start and rows carry Condition/Image/ROI/ROIName, but the
@@ -102,13 +106,12 @@ Still open in the `.ijm` macros:
 9. `exclude` drops particles touching the ROI border → bias if ROIs are drawn tightly.
    The Scala port keeps `exclude` so the numbers match the macro, and says so in
    `README.md`. Changing it would change the numbers.
-10. Count-mask windows are still tracked by title (`"Mask-"+m`), against the
-    convention above. The Scala port tracks duplicates and count masks by image ID.
 11. If the macro aborts mid-run, BlackBackground stays false (restore is only at the end).
 
 Scala port, relative to those items:
 5. `<condition>-Summary.csv` is the pooled Log line. `<condition>-PerCell.csv` is one
-   row per image and ROI. Pooled mitochondria are still not the unit of analysis.
+   row per image and ROI, including a ROI with no particle above the size filter.
+   A re-run replaces those tables. Pooled mitochondria are still not the unit of analysis.
 10. Duplicates and count masks are taken from `WindowManager` ids (batch-mode ids
    included), and the TIFF name uses the ROI index.
 11. `BlackBackground` and batch mode are restored in `finally`, including when the

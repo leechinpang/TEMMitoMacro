@@ -74,6 +74,26 @@ class EMMitoMorphIntegrationSuite extends munit.FunSuite {
     assert(countMask.isFile, s"missing ${countMask.getAbsolutePath}")
   }
 
+  test("a re-run with no ROI zip does not keep the previous summary") {
+    val dir = Files.createTempDirectory("temmito-scala-stale-").toFile
+    dir.deleteOnExit()
+    SyntheticFixtures.writeConditionFolder(dir)
+    assert(EMMitoMorph.run(Array("--input", dir.getAbsolutePath, "--condition", "control", "--suffix", ".tif")))
+    val summary = new File(dir, "control-Summary.csv")
+    val (_, firstRows) = Csv.read(summary)
+    assertEquals(firstRows.head(1), "3")
+
+    val zip = new File(new File(dir, "ROIs"), "ROIs-cell-01.zip")
+    assert(zip.delete())
+    assert(EMMitoMorph.run(Array("--input", dir.getAbsolutePath, "--condition", "control", "--suffix", ".tif")))
+    val (_, secondRows) = Csv.read(summary)
+    assertEquals(secondRows.length, 1)
+    assertEquals(secondRows.head(1), "0")
+    assert(secondRows.head.last.contains("no particles measured"))
+    val table = ResultsTable.open(new File(dir, "control-Results with FF.csv").getAbsolutePath)
+    assertEquals(table.size(), 0)
+  }
+
   test("BlackBackground is restored when the run finishes") {
     ImageJSupport.ensureImageJ()
     val original = ImageJSupport.blackBackground
@@ -139,6 +159,16 @@ class EMMitoMorphIntegrationSuite extends munit.FunSuite {
         assertEquals(table.getStringValue("ROIName", i), "cell-01")
         i += 1
       }
+
+      val (cellHeader, cellRows) = Csv.read(new File(dir, "control-PerCell.csv"))
+      assertEquals(cellRows.length, 2)
+      assertEquals(cellRows.head(cellHeader.indexOf("ROI")), "1")
+      assertEquals(cellRows.head(cellHeader.indexOf("ROIName")), "empty-roi")
+      assertEquals(cellRows.head(cellHeader.indexOf("nParticles")), "0")
+      assertEquals(cellRows.head(cellHeader.indexOf("Area")), "")
+      assertEquals(cellRows(1)(cellHeader.indexOf("ROI")), "2")
+      assertEquals(cellRows(1)(cellHeader.indexOf("ROIName")), "cell-01")
+      assert(cellRows(1)(cellHeader.indexOf("nParticles")).toInt > 0)
     } finally {
       ImageJSupport.closeImage(unrelated)
     }

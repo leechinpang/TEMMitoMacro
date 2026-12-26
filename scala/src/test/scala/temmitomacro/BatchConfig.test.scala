@@ -26,6 +26,23 @@ class BatchConfigSuite extends munit.FunSuite {
     assertEquals(config.safeCondition, ".._outside")
   }
 
+  test("a profile value that is not an integer fails without throwing") {
+    val dir = java.nio.file.Files.createTempDirectory("temmito-profile-").toFile
+    dir.deleteOnExit()
+    val profile = new java.io.File(dir, "bad.profile")
+    java.nio.file.Files.write(
+      profile.toPath,
+      "rollingBall=abc\nsubtract=100\nbandpassLarge=60\nbandpassSmall=8\nthreshold=MaxEntropy dark\nminAreaPx=600\n"
+        .getBytes(java.nio.charset.StandardCharsets.UTF_8)
+    )
+    val config = BatchConfig.fromArgsOrDialog(
+      Array("--input", dir.getAbsolutePath, "--condition", "control", "--profile", profile.getAbsolutePath),
+      askCondition = true,
+      dialogTitle = "Input directory"
+    )
+    assertEquals(config, None)
+  }
+
   test("CLI run without --condition fails instead of prompting") {
     val dir = java.nio.file.Files.createTempDirectory("temmito-cli-").toFile
     dir.deleteOnExit()

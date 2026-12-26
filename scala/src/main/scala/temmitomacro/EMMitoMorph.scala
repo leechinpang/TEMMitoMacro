@@ -9,6 +9,13 @@ import scala.collection.mutable.ListBuffer
 
 object EMMitoMorph {
 
+  /** One analysed cell ROI. Kept even when the size filter leaves no particles. */
+  private final case class RoiVisit(
+      image: String,
+      roi: Int,
+      roiName: String,
+      calibration: Calibration.Sample
+  )
 
   def run(args: Array[String]): Boolean = {
     ImageJSupport.ensureImageJ()
@@ -20,6 +27,7 @@ object EMMitoMorph {
 
     IJ.log("Input folder = " + config.inputPath)
     new File(config.inputDir, "Count Masks").mkdirs()
+    clearPreviousOutputs(config)
     ResultsTable.getResultsTable.reset()
     IJ.run("Clear Results")
     ImageJSupport.roiManager().reset()
@@ -38,11 +46,12 @@ object EMMitoMorph {
       )
     }
     val calibrations = ListBuffer.empty[Calibration.Sample]
+    val visits = ListBuffer.empty[RoiVisit]
     try {
       ImageJSupport.listImages(config.inputDir, config.suffix).foreach { file =>
-        processFile(config, file, params).foreach(calibrations += _)
+        processFile(config, file, params, visits).foreach(calibrations += _)
       }
-      writeSummaries(config, calibrations.toSeq)
+      writeSummaries(config, calibrations.toSeq, visits.toSeq)
       Option(ResultsTable.getResultsTable).foreach(_.reset())
       if (interactive) {
         IJ.showMessage(
@@ -62,10 +71,33 @@ object EMMitoMorph {
     }
   }
 
+  /** Drop this condition's previous tables and count masks so a re-run cannot
+    * leave rows or TIFFs from an earlier folder state.
+    */
+  private def clearPreviousOutputs(config: BatchConfig): Unit = {
+    Seq(
+      s"${config.safeCondition}-Results.csv",
+      s"${config.safeCondition}-Results with FF.csv",
+      s"${config.safeCondition}-PerCell.csv",
+      s"${config.safeCondition}-Summary.csv"
+    ).foreach { name =>
+      val file = new File(config.inputDir, name)
+      if (file.isFile) file.delete()
+    }
+    val masks = new File(config.inputDir, "Count Masks")
+    Option(masks.listFiles()).getOrElse(Array.empty[File]).foreach { file =>
+      val name = file.getName.toLowerCase
+      if (file.isFile && name.contains("-countmask-") && (name.endsWith(".tif") || name.endsWith(".tiff"))) {
+        file.delete()
+      }
+    }
+  }
+
   private def processFile(
       config: BatchConfig,
       file: File,
-      params: MitoSegment.Params
+      params: MitoSegment.Params,
+      visits: ListBuffer[RoiVisit]
   ): Option[Calibration.Sample] = {
     val image = ImageJSupport.imageStem(file, config.suffix)
     val roiFile = new File(new File(config.inputDir, "ROIs"), s"ROIs-$image.zip")
@@ -82,84 +114,86 @@ object EMMitoMorph {
     }
     opened.show()
     try {
-    IJ.log(opened.getTitle + " is being processed.")
-    val cal = opened.getCalibration
-    val calibration = Calibration.Sample(
-      image = image,
-      unit = Option(cal.getUnit).getOrElse(""),
-      pixelWidth = cal.pixelWidth,
-      pixelHeight = cal.pixelHeight
-    )
-    logCalibration(opened.getTitle, calibration)
+      IJ.log(opened.getTitle + " is being processed.")
+      val cal = opened.getCalibration
+      val calibration = Calibration.Sample(
+        image = image,
+        unit = Option(cal.getUnit).getOrElse(""),
+        pixelWidth = cal.pixelWidth,
+        pixelHeight = cal.pixelHeight
+      )
+      logCalibration(opened.getTitle, calibration)
 
-    MitoSegment.preprocess(opened, params)
-    val mask = IJ.getImage
-    mask.setTitle("Mask")
+      // Preprocess mutates this image in place. Do not re-read IJ.getImage:
+      // another window can be current if the user clicked away.
+      MitoSegment.preprocess(opened, params)
+      val mask = opened
+      mask.setTitle("Mask")
 
-    val rm = ImageJSupport.roiManager()
-    rm.reset()
-    rm.runCommand("Open", roiFile.getAbsolutePath)
-    IJ.run("Set Measurements...", "area perimeter fit shape feret's add redirect=None decimal=5")
+      val rm = ImageJSupport.roiManager()
+      rm.reset()
+      rm.runCommand("Open", roiFile.getAbsolutePath)
+      IJ.run("Set Measurements...", "area perimeter fit shape feret's add redirect=None decimal=5")
 
-    val n = rm.getCount
-    val duplicates = Vector.newBuilder[ImagePlus]
-    val countMasks = Vector.newBuilder[(Int, ImagePlus)]
-    var i = 0
-    while (i < n) {
-      val roiIndex = i + 1
-      // Sets the ROI on this mask. Duplicate then copies that selection only,
-      // which is what makes `exclude` mean "touches the cell ROI".
-      rm.select(mask, i)
-      val roiName = Option(rm.getName(i)).getOrElse(s"ROI-$roiIndex")
+      val n = rm.getCount
+      val duplicates = Vector.newBuilder[ImagePlus]
+      val countMasks = Vector.newBuilder[(Int, ImagePlus)]
+      var i = 0
+      while (i < n) {
+        val roiIndex = i + 1
+        // Sets the ROI on this mask. Duplicate then copies that selection only,
+        // which is what makes `exclude` mean "touches the cell ROI".
+        rm.select(mask, i)
+        val roiName = Option(rm.getName(i)).getOrElse(s"ROI-$roiIndex")
 
-      val beforeDup = ImageJSupport.openImageIds()
-      IJ.run(mask, "Duplicate...", " ")
-      ImageJSupport.imagesCreatedSince(beforeDup).lastOption match {
-        case None =>
-          IJ.log(s"$image ROI $roiIndex skipped: Duplicate did not create an image.")
-        case Some(duplicate) =>
-          duplicate.setTitle(s"Mask-$roiIndex")
-          duplicates += duplicate
+        val beforeDup = ImageJSupport.openImageIds()
+        IJ.run(mask, "Duplicate...", " ")
+        ImageJSupport.imageCreatedSince(beforeDup) match {
+          case None =>
+            IJ.log(s"$image ROI $roiIndex skipped: Duplicate did not create an image.")
+          case Some(duplicate) =>
+            duplicate.setTitle(s"Mask-$roiIndex")
+            duplicates += duplicate
 
-          val table = ResultsTable.getResultsTable
-          val firstRow = table.size()
-          val beforeParticles = ImageJSupport.openImageIds()
-          IJ.run(duplicate, "Analyze Particles...", MitoSegment.particleOptions(params))
-          labelNewRows(table, firstRow, config, image, roiIndex, roiName, calibration)
-          table.show("Results")
+            val table = ResultsTable.getResultsTable
+            val firstRow = table.size()
+            val beforeParticles = ImageJSupport.openImageIds()
+            IJ.run(duplicate, "Analyze Particles...", MitoSegment.particleOptions(params))
+            labelNewRows(table, firstRow, config, image, roiIndex, roiName, calibration)
+            table.show("Results")
+            visits += RoiVisit(image, roiIndex, roiName, calibration)
 
-          val created = ImageJSupport.imagesCreatedSince(beforeParticles)
-          created.lastOption match {
-            case Some(countMask) =>
-              countMasks += ((roiIndex, countMask))
-            case None =>
-              val newRows = table.size() - firstRow
-              if (newRows > 0) {
-                IJ.log(
-                  s"$image ROI $roiIndex: measured $newRows particles but no Count Mask image was opened."
-                )
-              }
-          }
+            ImageJSupport.imageCreatedSince(beforeParticles, "Count Masks of") match {
+              case Some(countMask) =>
+                countMasks += ((roiIndex, countMask))
+              case None =>
+                val newRows = table.size() - firstRow
+                if (newRows > 0) {
+                  IJ.log(
+                    s"$image ROI $roiIndex: measured $newRows particles but no Count Mask image was opened."
+                  )
+                }
+            }
+        }
+        i += 1
       }
-      i += 1
-    }
 
-    val resultsCsv = new File(config.inputDir, s"${config.safeCondition}-Results.csv")
-    IJ.saveAs("Results", resultsCsv.getAbsolutePath)
+      val resultsCsv = new File(config.inputDir, s"${config.safeCondition}-Results.csv")
+      IJ.saveAs("Results", resultsCsv.getAbsolutePath)
 
-    duplicates.result().foreach(ImageJSupport.closeImage)
-    countMasks.result().foreach { case (roiIndex, countMask) =>
-      val beforeRgb = ImageJSupport.openImageIds()
-      IJ.run(countMask, "3-3-2 RGB", "")
-      val toSave = ImageJSupport.imagesCreatedSince(beforeRgb).lastOption.getOrElse(countMask)
-      val out = new File(new File(config.inputDir, "Count Masks"), s"$image-CountMask-$roiIndex")
-      ImageJSupport.saveTiff(toSave, out.getAbsolutePath)
-      ImageJSupport.closeImage(toSave)
-      if (toSave.getID != countMask.getID) ImageJSupport.closeImage(countMask)
-    }
+      duplicates.result().foreach(ImageJSupport.closeImage)
+      countMasks.result().foreach { case (roiIndex, countMask) =>
+        val beforeRgb = ImageJSupport.openImageIds()
+        IJ.run(countMask, "3-3-2 RGB", "")
+        val toSave = ImageJSupport.imageCreatedSince(beforeRgb).getOrElse(countMask)
+        val out = new File(new File(config.inputDir, "Count Masks"), s"$image-CountMask-$roiIndex")
+        ImageJSupport.saveTiff(toSave, out.getAbsolutePath)
+        ImageJSupport.closeImage(toSave)
+        if (toSave.getID != countMask.getID) ImageJSupport.closeImage(countMask)
+      }
 
-    rm.reset()
-    Some(calibration)
+      rm.reset()
+      Some(calibration)
     } finally {
       ImageJSupport.closeImages(ImageJSupport.currentImageIds.diff(openedIds))
     }
@@ -187,7 +221,11 @@ object EMMitoMorph {
     }
   }
 
-  private def writeSummaries(config: BatchConfig, calibrations: Seq[Calibration.Sample]): Unit = {
+  private def writeSummaries(
+      config: BatchConfig,
+      calibrations: Seq[Calibration.Sample],
+      visits: Seq[RoiVisit]
+  ): Unit = {
     val mixed = Calibration.describeMixed(calibrations)
     mixed.foreach { msg =>
       IJ.log(
@@ -206,6 +244,7 @@ object EMMitoMorph {
 
     if (nParticles == 0) {
       IJ.log(config.condition + ": no particles measured - summary not calculated.")
+      writeEmptySummaryCsv(config, mixed)
     } else {
       labeled.zipWithIndex.foreach { case (row, i) =>
         table.setValue("FormFactor", i, row.particle.formFactor)
@@ -227,8 +266,10 @@ object EMMitoMorph {
       }
     }
 
-    writePerCellCsv(config, MorphologyMetrics.summarizeByCell(labeled), measured, mixed)
+    writePerCellCsv(config, visits, labeled, mixed)
 
+    val resultsCsv = new File(config.inputDir, s"${config.safeCondition}-Results.csv")
+    if (!resultsCsv.isFile) IJ.saveAs("Results", resultsCsv.getAbsolutePath)
     val withFf = new File(config.inputDir, s"${config.safeCondition}-Results with FF.csv")
     IJ.saveAs("Results", withFf.getAbsolutePath)
   }
@@ -267,30 +308,29 @@ object EMMitoMorph {
 
   private def writePerCellCsv(
       config: BatchConfig,
-      cells: Seq[MorphologyMetrics.CellSummary],
-      measured: Seq[MeasuredRow],
+      visits: Seq[RoiVisit],
+      labeled: Seq[MorphologyMetrics.LabeledParticle],
       mixed: Option[String]
   ): Unit = {
     val file = new File(config.inputDir, s"${config.safeCondition}-PerCell.csv")
     val note = mixed.map(msg => "MIXED CALIBRATION: " + msg).getOrElse("")
-    val rows = cells.map { cell =>
-      val example = measured.find { row =>
-        row.labeled.image == cell.image && row.labeled.roi == cell.roi
-      }
+    val rows = visits.map { visit =>
+      val particles = labeled.filter(row => row.image == visit.image && row.roi == visit.roi)
+      val summary = MorphologyMetrics.summarize(particles.map(_.particle))
       Seq(
         config.condition,
-        cell.image,
-        cell.roi.toString,
-        cell.roiName,
-        example.map(_.unit).getOrElse(""),
-        example.map(row => num(row.pixelWidth)).getOrElse(""),
-        example.map(row => num(row.pixelHeight)).getOrElse(""),
-        cell.summary.nParticles.toString,
-        num(cell.summary.meanArea),
-        num(cell.summary.area2),
-        num(cell.summary.areaWeightedFormFactor),
-        num(cell.summary.meanFormFactor),
-        num(cell.summary.meanAspectRatio),
+        visit.image,
+        visit.roi.toString,
+        visit.roiName,
+        visit.calibration.unit,
+        num(visit.calibration.pixelWidth),
+        num(visit.calibration.pixelHeight),
+        summary.map(_.nParticles.toString).getOrElse("0"),
+        summary.map(s => num(s.meanArea)).getOrElse(""),
+        summary.map(s => num(s.area2)).getOrElse(""),
+        summary.map(s => num(s.areaWeightedFormFactor)).getOrElse(""),
+        summary.map(s => num(s.meanFormFactor)).getOrElse(""),
+        summary.map(s => num(s.meanAspectRatio)).getOrElse(""),
         note
       )
     }
@@ -316,18 +356,51 @@ object EMMitoMorph {
     )
   }
 
+  private def summaryNote(mixed: Option[String], empty: Boolean): String = {
+    val base =
+      if (empty) "no particles measured; not the unit of analysis. Use PerCell.csv, then aggregate per animal."
+      else "pooled across mitochondria; not the unit of analysis. Use PerCell.csv, then aggregate per animal."
+    mixed match {
+      case Some(msg) => base + " MIXED CALIBRATION: " + msg
+      case None      => base
+    }
+  }
+
+  private def writeEmptySummaryCsv(config: BatchConfig, mixed: Option[String]): Unit = {
+    val file = new File(config.inputDir, s"${config.safeCondition}-Summary.csv")
+    Csv.write(
+      file,
+      Seq(
+        "Condition",
+        "nParticles",
+        "Area",
+        "Area2",
+        "AreaWeightedFormFactor",
+        "FormFactor",
+        "AspectRatio",
+        "Note"
+      ),
+      Seq(
+        Seq(
+          config.condition,
+          "0",
+          "",
+          "",
+          "",
+          "",
+          "",
+          summaryNote(mixed, empty = true)
+        )
+      )
+    )
+  }
+
   private def writeSummaryCsv(
       config: BatchConfig,
       summary: MorphologyMetrics.Summary,
       mixed: Option[String]
   ): Unit = {
     val file = new File(config.inputDir, s"${config.safeCondition}-Summary.csv")
-    val note = mixed match {
-      case Some(msg) =>
-        "pooled across mitochondria; not the unit of analysis. Use PerCell.csv, then aggregate per animal. MIXED CALIBRATION: " + msg
-      case None =>
-        "pooled across mitochondria; not the unit of analysis. Use PerCell.csv, then aggregate per animal."
-    }
     Csv.write(
       file,
       Seq(
@@ -349,7 +422,7 @@ object EMMitoMorph {
           num(summary.areaWeightedFormFactor),
           num(summary.meanFormFactor),
           num(summary.meanAspectRatio),
-          note
+          summaryNote(mixed, empty = false)
         )
       )
     )

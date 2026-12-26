@@ -50,6 +50,7 @@ object EmpiarTrain {
 
     val origBlack = ImageJSupport.blackBackground
     val origBatch = Interpreter.isBatchMode
+    val openedAtStart = ImageJSupport.currentImageIds
     Interpreter.batchMode = true
     try {
       val macroTrain = scoreSet("macro-train", train, MitoSegment.Macro)
@@ -92,7 +93,7 @@ object EmpiarTrain {
     } finally {
       ImageJSupport.blackBackground = origBlack
       Interpreter.batchMode = origBatch
-      ImageJSupport.closeImages(ImageJSupport.currentImageIds)
+      ImageJSupport.closeImages(ImageJSupport.currentImageIds.diff(openedAtStart))
     }
   }
 

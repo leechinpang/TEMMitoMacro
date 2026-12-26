@@ -63,8 +63,8 @@ Outputs, matching the macros:
 
 The Scala run also writes:
 
-- `<condition>-PerCell.csv` — the same formulae, one row per image and ROI (the cell). This is the table to aggregate per animal.
-- `<condition>-Summary.csv` — the pooled mitochondrion mean the macro prints to the Log. The `Note` column says this is not the unit of analysis.
+- `<condition>-PerCell.csv` — the same formulae, one row per image and ROI (the cell), including a ROI that has no particle above the size filter. This is the table to aggregate per animal.
+- `<condition>-Summary.csv` — the pooled mitochondrion mean the macro prints to the Log. The `Note` column says this is not the unit of analysis. A re-run replaces these tables, so an empty folder does not keep the previous summary.
 
 Count masks are taken from the image id created by Analyze Particles, not from the window title.
 

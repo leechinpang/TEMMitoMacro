@@ -60,6 +60,7 @@ for (i = 0; i < list.length; i++) {
   roiFile = input+"ROIs"+File.separator+"ROIs-"+image+".zip";
   if (!File.exists(roiFile)) continue;
   open(input+list[i]);
+  maskId = getImageID();
   run("Invert");
   run("Subtract Background...", "rolling=60");
   run("Subtract...", "value=100");
@@ -83,15 +84,21 @@ for (i = 0; i < list.length; i++) {
   roiManager("open", roiFile);
   run("Set Measurements...", "area perimeter fit shape feret's add redirect=None decimal=5");
   n = roiManager("Count");
+  dupIds = newArray(n);
+  countIds = newArray(n);
   for (j = 0; j < n; ++j) {
     m = j+1;
-    selectWindow("Mask");
+    selectImage(maskId);
     roiManager("Select", j);
     roiName = call("ij.plugin.frame.RoiManager.getName", j);
     run("Duplicate...", " ");
-    selectWindow("Mask-"+m+"");
+    dupIds[j] = getImageID();
+    selectImage(dupIds[j]);
     firstRow = nResults;
     run("Analyze Particles...", "size=600-Infinity pixel show=[Count Masks] display exclude");
+    countId = getImageID();
+    if (countId == dupIds[j]) countIds[j] = 0;
+    else countIds[j] = countId;
     for (r = firstRow; r < nResults; r++) {
       setResult("Condition", r, condition);
       setResult("Image", r, image);
@@ -103,14 +110,17 @@ for (i = 0; i < list.length; i++) {
   saveAs("Results", input+condition+"-Results.csv");
   for (j = 0; j < n; ++j) {
     m = j+1;
-    selectWindow("Mask-"+m+"");
+    selectImage(dupIds[j]);
     run("Close");
-    selectWindow("Count Masks of Mask-"+m+"");
-    run("3-3-2 RGB");
-    saveAs("tiff", input+"Count Masks"+File.separator+image+"-CountMask-"+m);
+    if (countIds[j] != 0) {
+      selectImage(countIds[j]);
+      run("3-3-2 RGB");
+      saveAs("tiff", input+"Count Masks"+File.separator+image+"-CountMask-"+m);
+    }
   }
   roiManager("reset");
-  close("*");
+  selectImage(maskId);
+  close();
 }
 nParticles = nResults;
 if (nParticles > 0) {

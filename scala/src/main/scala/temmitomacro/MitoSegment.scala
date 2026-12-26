@@ -99,8 +99,14 @@ object MitoSegment {
         line.substring(0, eq).trim -> line.substring(eq + 1).trim
       }
       .toMap
-    def int(key: String): Int =
-      values.getOrElse(key, throw new IllegalArgumentException(s"Profile missing $key")).toInt
+    def int(key: String): Int = {
+      val raw = values.getOrElse(key, throw new IllegalArgumentException(s"Profile missing $key"))
+      try raw.toInt
+      catch {
+        case _: NumberFormatException =>
+          throw new IllegalArgumentException(s"Profile $key is not an integer: $raw")
+      }
+    }
     Params(
       rollingBall = int("rollingBall"),
       subtract = int("subtract"),
