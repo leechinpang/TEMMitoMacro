@@ -68,6 +68,19 @@ The Scala run also writes:
 
 Count masks are taken from the image id created by Analyze Particles, not from the window title.
 
+### Lamellar-body screen
+
+**Plugins ▸ TEMMitoMacro ▸ Lamellar Bodies** checks each body you have marked, with a point or a shape, on a 4000x frame (366.72 px/µm). It traces the outline, measures how much thin bright line lies inside, and labels the body `L?` (possibly lamellar), `D` (dark), `Dsat` (too dark to read), `O` (not dark), `edge` or `untraced`. The dialog asks for the profile file, `profiles/lamellar-4000x.profile`, which holds every cutoff.
+
+The label tells you which bodies to look at. It is not a count of lamellar bodies: of 79 new bodies it flagged, 4 were lamellar. Read `L?`, `Dsat`, `edge` and `untraced` bodies by eye, without knowing the treatment group.
+
+The same rule runs from the command line on a table of candidate positions (`file,cand_id,x,y,diam_um`), in Perl/PDL or in Scala:
+
+```bash
+perl pdl/bin/classify-lamellar.pl --images DIR --candidates candidates.csv --out calls.csv
+./scripts/compare-pdl-scala-lamellar.sh --images DIR --candidates candidates.csv
+```
+
 ### EMPIAR-10982
 
 The 100-image TEM half of [EMPIAR-10982](https://www.ebi.ac.uk/empiar/EMPIAR-10982/) (Conrad and Narayan) can fit an optional mask profile. Pancreas rows are held out. The fit does not replace the beta-cell macro: area, perimeter, and form factor change only when you pass the profile.

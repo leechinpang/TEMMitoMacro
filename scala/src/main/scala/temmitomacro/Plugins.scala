@@ -1,6 +1,10 @@
 package temmitomacro
 
+import ij.IJ
+import ij.gui.GenericDialog
 import ij.plugin.PlugIn
+import ij.plugin.frame.RoiManager
+import java.io.File
 
 class ROIBatchGenPlugin extends PlugIn {
   override def run(arg: String): Unit = {
@@ -11,6 +15,32 @@ class ROIBatchGenPlugin extends PlugIn {
 class EMMitoMorphPlugin extends PlugIn {
   override def run(arg: String): Unit = {
     EMMitoMorph.run(Main.pluginArgs(arg))
+  }
+}
+
+/** Classify the bodies marked on the open image. A dialog asks for the profile, so the numbers in use are visible. */
+class LamellarPlugin extends PlugIn {
+  override def run(arg: String): Unit = {
+    val imp = IJ.getImage
+    val dialog = new GenericDialog("Lamellar bodies")
+    dialog.addFileField("Profile", "", 40)
+    dialog.addNumericField("Diameter for a point (um)", 0.30, 2)
+    dialog.addNumericField("Info bar rows at the bottom", 144, 0)
+    dialog.addMessage("Bodies: the selection on the image, or the ROI Manager when nothing is selected.")
+    dialog.showDialog()
+    if (dialog.wasCanceled()) return
+    val profile = dialog.getNextString
+    val diam = dialog.getNextNumber
+    val bar = dialog.getNextNumber.toInt
+    val rois = Option(imp.getRoi).map(Seq(_))
+      .orElse(Option(RoiManager.getInstance()).map(_.getRoisAsArray.toSeq)).getOrElse(Seq.empty)
+    if (rois.isEmpty) IJ.error("Lamellar bodies", "Mark at least one body with a point or a shape.")
+    else
+      try LamellarRun.runOnImage(imp, rois, diam, bar, Lamellar.loadProfile(new File(profile))).show("Lamellar bodies")
+      catch {
+        case e: IllegalArgumentException => IJ.error("Lamellar bodies", e.getMessage)
+        case e: java.io.IOException => IJ.error("Lamellar bodies", s"Cannot read the profile: ${e.getMessage}")
+      }
   }
 }
 
@@ -27,6 +57,8 @@ object Main {
             ROIBatchGen.run(args.drop(1))
           case "mito" | "EMMitoMorph" =>
             EMMitoMorph.run(args.drop(1))
+          case "lamellar" =>
+            LamellarRun.runBatch(args.drop(1))
           case "train-empiar" =>
             EmpiarTrain.main(args.drop(1))
             true
@@ -54,6 +86,8 @@ object Main {
       """Usage:
         |  temmitomacro.Main roi  --input DIR [--suffix .tif] [--condition NAME]
         |  temmitomacro.Main mito --input DIR --condition NAME [--suffix .tif] [--profile FILE]
+        |  temmitomacro.Main lamellar --images DIR --candidates CSV --profile FILE --out CSV [--cellmasks DIR]
+        |                             [--neighbours CSV] [--only FRAME] [--bar 144]
         |  temmitomacro.Main train-empiar DATA_DIR [OUT_DIR]
         |""".stripMargin
     )

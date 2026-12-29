@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this project is
 Two Fiji/ImageJ macros (`.ijm`) for semi-automated measurement of mitochondrial
-morphology in transmission electron microscopy (TEM) images.
+morphology in transmission electron microscopy (TEM) images, a Scala port of them
+packaged as a Fiji plugin, and a lamellar-body screen written twice, in Perl/PDL and
+in the same plugin.
 
 **Current goal:** use Fiji to read and analyse TEM images of pancreatic **beta cells**
 (e.g. mitochondrial changes across experimental conditions), with results that hold
@@ -17,12 +19,35 @@ against manual tracing.
 | `ROIBatchGen-windows.ijm` | Interactive. Opens each image in a folder; user draws ROIs (press `t` to add each to ROI Manager); saves `ROIs/ROIs-<image>.zip`. |
 | `EM-MitoMorphMacr-windows.ijm` | Batch. Preprocesses each image, thresholds to a binary mask, loads the matching ROI zip, runs Analyze Particles per ROI, saves count masks and `<condition>-Results.csv`, then computes summary metrics (form factor, area-weighted FF, aspect ratio). |
 | `scala/` | sbt project for the same two tools, compiled with Scala 3.3.6. [sbt-imagej](https://github.com/jpsacha/sbt-imagej) 2.2.1 packages the plugin and can start a sandbox ImageJ (`sbt ijRun`). The JAR does not bundle Scala; Fiji supplies scala3-library 3.3.0. |
+| `pdl/` | Lamellar-body screen in Perl/PDL: `lib/TEMMito/Lamellar.pm` (outline, features, rule), `bin/classify-lamellar.pl` (command line), `t/` (tests on synthetic bodies). |
+| `profiles/lamellar-4000x.profile` | Every cutoff of the lamellar rule, read by both versions. The line-filter geometry is in the code. |
 | `scripts/build-scala.sh` | Runs `sbt package` and copies the thin JAR to `dist/TEMMitoMacro-scala.jar`. |
 | `README.md` | Short description; metrics follow Merrill, Flippo & Strack 2017. |
 | `TEMMitoMacro-fixes.patch` | Already applied (commit #2); kept only for reference. Don't re-apply. |
 
 Pipeline: images in one folder per condition → run ROIBatchGen → run EM-MitoMorph on
 the same folder → per-particle CSV + summary printed to the Log window.
+
+How the Scala side fits together: `Plugins.scala` holds the three Fiji menu commands
+(also listed in `resources/plugins.config`) and `Main`, whose first argument (`roi`,
+`mito`, `lamellar`, `train-empiar`) picks the tool. `EMMitoMorph` mirrors the macro and
+goes through ImageJ commands and the ROI Manager. `Lamellar` is plain arithmetic on
+arrays with no ImageJ state; `LamellarRun` is its batch and Fiji shell.
+
+## Commands
+```bash
+cd pdl && prove -l t                      # Perl tests, about 10 s
+./scripts/test-scala.sh                   # all Scala tests; needs sbt and a display
+cd scala && sbt "testOnly temmitomacro.LamellarSuite"      # one Scala suite
+./scripts/build-scala.sh                  # dist/TEMMitoMacro-scala.jar
+./scripts/compare-ijm-scala.sh            # macro against Scala, synthetic image
+./scripts/compare-pdl-scala-lamellar.sh --images DIR --candidates CSV --cellmasks DIR --only FRAME
+```
+`sbt` is not installed on this Mac (checked 2026-12-29), so the lines that need it were
+not run then; the suites were compiled with `scalac` 3.3.6 and run through JUnit instead.
+`-Djava.awt.headless=true` breaks `EMMitoMorphIntegrationSuite` (ROI Manager), not the rest.
+That suite's first test opens the ImageJ window; on a busy Mac this alone can pass munit's
+30 s limit and fail the test.
 
 ## How to run
 - Fiji → Plugins ▸ Macros ▸ Run… → pick the `.ijm` file. Both macros prompt for the
@@ -82,6 +107,32 @@ the same folder → per-particle CSV + summary printed to the Log window.
 - Metric definitions: FF = P²/(4πA); area-weighted FF = Σ(P²/4π)/ΣA;
   AR = major/minor. Divide by totals, not by means.
 
+## Lamellar-body screen
+- **What it is.** Given candidate positions, it traces each body, measures the length of
+  thin bright line inside it, and prints `L?`, `D`, `Dsat`, `O`, `edge` or `untraced`.
+  `L?` says "read this one by eye", by the same criterion in every frame. **Do not report
+  its counts as lamellar-body counts**: of 79 fresh bodies it flagged, 4 were lamellar.
+- **There is no `L` class, on purpose.** A cutoff that was right for 7 of 8 bodies in the
+  fitting set was right for 0 of 9 new ones. Test any new cutoff on bodies it was not
+  fitted to, read blind.
+- **`L?`, `Dsat`, `edge` and `untraced` are not negatives.** `Dsat` is clipped or too dark to
+  read; the last two mean the rule could not look.
+- **Give the batch a cell mask.** Without one the whole frame sets the grey scale, as it does
+  in the Fiji menu command: on 168 candidates in 4 frames, 89% of calls stayed the same.
+- **Two versions, one rule.** Change `Lamellar.pm` and `Lamellar.scala` together, then run
+  `compare-pdl-scala-lamellar.sh` on real frames. Cutoffs go in the profile, not in code.
+- **One magnification.** The profile holds for HT7800 frames at 4000x (366.72 px/µm). Line
+  widths and flank gaps are in pixels, so another magnification needs its own validation.
+- **Read bodies blind.** Final classes come from readers who cannot see the treatment group:
+  opaque file names, both groups shuffled together. The first INS-1E census was read frame by
+  frame with the group in the file name, and only 7 of its 15 accepted bodies held up.
+- **Neither census is complete.** The second blind sample found lamellar bodies in both groups
+  that the first reading had called something else.
+- **The frame is the unit here, and one passage is one biological replicate.** Exclude
+  repeat exposures of a field (DMSO-30 repeats DMSO-29).
+- The analysis scripts, the audit (`audit/AUDIT.md`) and all results are in
+  `data/ins1e-lamellar/`, which git ignores: they exist only on this machine.
+
 ## Known issues (code review, Nov 2026)
 Fixed (commit #2, plus #8 on 2026-11-25). Checked by reading the code; none has been
 run on real images yet:
@@ -118,7 +169,10 @@ Scala port, relative to those items:
    run throws. Non-interactive runs set batch mode on.
 
 ## Testing
-Scala tests (`./scripts/test-scala.sh`): metric formulae, per-cell grouping, CSV
+The lamellar tests in both languages use the same synthetic bodies (onion, solid, hollow,
+saturated, none); change them together.
+
+The other Scala tests (`./scripts/test-scala.sh`): metric formulae, per-cell grouping, CSV
 quoting, mixed-calibration detection, and a synthetic 8-bit ellipse fixture
 generated at test time (`scala/src/test/scala/temmitomacro/SyntheticFixtures.scala`). The fixture is not
 a committed image. `scripts/compare-ijm-scala.sh` runs the current macro steps
