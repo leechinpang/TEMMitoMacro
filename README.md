@@ -35,6 +35,8 @@ The Scala project uses [sbt](https://www.scala-sbt.org/) and [sbt-imagej](https:
 ./scripts/build-scala.sh
 ```
 
+Without sbt, the script compiles with `scalac` 3.3.6 against the `ij.jar` in `/Applications/Fiji/jars` (or `FIJI_JARS`).
+
 Copy `dist/TEMMitoMacro-scala.jar` into `Fiji/plugins` and restart Fiji. The commands appear under **Plugins ▸ TEMMitoMacro**.
 
 To launch a sandbox ImageJ with the plugin installed:
@@ -79,7 +81,12 @@ The same rule runs from the command line on a table of candidate positions (`fil
 ```bash
 perl pdl/bin/classify-lamellar.pl --images DIR --candidates candidates.csv --out calls.csv
 ./scripts/compare-pdl-scala-lamellar.sh --images DIR --candidates candidates.csv
+./scripts/compare-pdl-scala-synthetic.sh      # both versions of both tools, on synthetic frames
 ```
+
+The two versions take the same options (`perl pdl/bin/classify-lamellar.pl --help` lists them) and give the same table. Both stop, and say why, at a table without a needed column, a cell or profile value that is not a number, an option they do not know, a colour image, `--bar` taller than the frame, or a file name found in two subfolders.
+
+The outline is traced from differences in grey level as the file counts them. The three cutoffs (`edge_rise`, `edge_rise_far`, `edge_slack` in the profile) hold for 16-bit frames. An 8-bit frame is refused until the profile gives values for it, and those need checking on bodies they were not chosen on.
 
 ### Mitochondria from outlines
 
@@ -93,6 +100,8 @@ From the command line, on a table of outlines (`file,body,x,y`, one row per vert
 perl pdl/bin/measure-mito.pl --images DIR --contours contours.csv --out measures.csv
 ./scripts/compare-pdl-scala-mito.sh --images DIR --contours contours.csv
 ```
+
+A drawn outline is measured on a frame of any bit depth. Only `--candidates`, which traces each point first, needs the 16-bit cutoffs above.
 
 ### EMPIAR-10982
 

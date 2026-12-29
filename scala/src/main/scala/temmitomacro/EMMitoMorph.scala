@@ -4,6 +4,7 @@ import ij.IJ
 import ij.ImagePlus
 import ij.`macro`.Interpreter
 import ij.measure.ResultsTable
+import ij.plugin.filter.Analyzer
 import java.io.File
 import scala.collection.mutable.ListBuffer
 
@@ -37,6 +38,9 @@ object EMMitoMorph {
 
     val origBlackBackground = ImageJSupport.blackBackground
     val origBatch = Interpreter.isBatchMode
+    // Set Measurements is the user's own choice of columns and decimals; processFile changes both
+    val origMeasurements = Analyzer.getMeasurements
+    val origPrecision = Analyzer.getPrecision
     val openedAtStart = ImageJSupport.currentImageIds
     // Off-screen when arguments were supplied. WindowManager.getIDList still
     // includes Interpreter batch-mode images, so masks are tracked by id.
@@ -69,6 +73,8 @@ object EMMitoMorph {
       } finally {
         ImageJSupport.blackBackground = origBlackBackground
         Interpreter.batchMode = origBatch
+        Analyzer.setMeasurements(origMeasurements)
+        Analyzer.setPrecision(origPrecision)
         ImageJSupport.roiManager().reset()
       }
     }

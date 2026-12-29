@@ -4,6 +4,8 @@ import ij.ImagePlus
 import ij.gui.{PointRoi, PolygonRoi, Roi}
 import ij.process.ShortProcessor
 import java.io.File
+import java.nio.{ByteBuffer, ByteOrder}
+import java.nio.file.Files
 import temmitomacro.Mito.Pt
 
 /** Shapes with known answers; the same cases as pdl/t/mito_measure.t. */
@@ -12,25 +14,10 @@ class MitoSuite extends munit.FunSuite {
   private val profile = Lamellar.Profile(real.values + ("px_per_um" -> 100.0))
 
   private def ellipse(cx: Double, cy: Double, a: Double, b: Double, n: Int = 40): IndexedSeq[Pt] =
-    (0 until n).map { k => val t = 2 * math.Pi * k / n; Pt(cx + a * math.cos(t), cy + b * math.sin(t)) }
+    SyntheticBodies.ellipse(cx, cy, a, b, n)
 
-  /** A grey elliptic matrix with a dark membrane and straight dark folds 14 px apart. */
-  private def frame(folds: Int, foldLen: Double = 80, tilt: Double = 0): Lamellar.Plane = {
-    val rng = new java.util.Random(11)
-    val n = 300
-    val r = math.toRadians(tilt)
-    val data = Array.tabulate(n * n) { i =>
-      val (x, y) = (i % n - 150.0, i / n - 150.0)
-      val depth = (1 - math.sqrt(x * x / 8100 + y * y / 2025)) * 45
-      val (along, across) = (x * math.cos(r) + y * math.sin(r), -x * math.sin(r) + y * math.cos(r))
-      val onFold = (1 to folds).exists { k =>
-        math.abs(across - 14 * (k - (folds + 1) / 2.0)) < 1.5 && math.abs(along) <= foldLen / 2
-      }
-      val grey = if (onFold || math.abs(depth) < 2) 11000.0 else if (depth >= 0) 21000.0 else 30000.0
-      if (i % n < 10 && i / n < 10) 300.0 else math.rint(math.max(0, math.min(65535, grey + 800 * rng.nextGaussian())))
-    }
-    new Lamellar.Plane(n, n, data)
-  }
+  private def frame(folds: Int, foldLen: Double = 80, tilt: Double = 0): Lamellar.Plane =
+    SyntheticBodies.mito(folds, foldLen, tilt)
 
   private val body = ellipse(150, 150, 90, 45)
   private def look(im: Lamellar.Plane, c: IndexedSeq[Pt] = body): Mito.Features =
@@ -130,5 +117,35 @@ class MitoSuite extends munit.FunSuite {
     imp.getCalibration.setUnit("um")
     imp.getCalibration.pixelWidth = 1 / 183.36
     intercept[IllegalArgumentException](MitoRun.runOnImage(imp, Seq(new Roi(100, 100, 50, 50)), 0, profile))
+  }
+
+  /** A grey TIFF as other programs write one; format 1 is unsigned, 2 signed. */
+  private def tiff(file: File, w: Int, h: Int, bits: Int, format: Int, v: Int => Int): Unit = {
+    val size = w * h * bits / 8
+    val tags = Seq(256 -> w, 257 -> h, 258 -> bits, 259 -> 1, 262 -> 1, 273 -> 8, 277 -> 1, 278 -> h, 279 -> size, 339 -> format)
+    val b = ByteBuffer.allocate(8 + size + 2 + 12 * tags.length + 4).order(ByteOrder.LITTLE_ENDIAN)
+    b.put("II".getBytes).putShort(42).putInt(8 + size)
+    (0 until w * h).foreach(i => if (bits == 8) b.put(v(i).toByte) else b.putShort(v(i).toShort))
+    b.putShort(tags.length.toShort)
+    tags.foreach { case (tag, value) => b.putShort(tag.toShort).putShort(4).putInt(1).putInt(value) }
+    Files.write(file.toPath, b.putInt(0).array)
+  }
+
+  test("a cell mask counts the same as 8-bit, unsigned or signed 16-bit TIFF, and so does the frame") {
+    val dir = Files.createTempDirectory("masks").toFile
+    val im = frame(0)
+    def grey(i: Int) = im.data(i).toInt.min(32767)
+    // in-cell is the body and a little around it, so a mask that is ignored gives another grey scale
+    def inCell(i: Int) = if (math.hypot(i % im.w - 150.0, i / im.w - 150.0) < 60) 255 else 0
+    def scale(frameFormat: Int, mask: Option[(Int, Int)]) = {
+      tiff(new File(dir, "f.tif"), im.w, im.h, 16, frameFormat, grey)
+      mask.foreach { case (bits, format) => tiff(new File(dir, "f-cellmask.tif"), im.w, im.h, bits, format, inCell) }
+      val c = Frames.context("f.tif", dir, mask.map(_ => dir.getPath), 0, profile)
+      (c.black, c.cyto)
+    }
+    val want = scale(1, Some(8 -> 1))
+    assertNotEquals(scale(1, None), want)
+    for (frameFormat <- Seq(1, 2); mask <- Seq(8 -> 1, 16 -> 1, 16 -> 2))
+      assertEquals(scale(frameFormat, Some(mask)), want, s"frame format $frameFormat, mask $mask")
   }
 }

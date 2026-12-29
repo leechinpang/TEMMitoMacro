@@ -32,7 +32,12 @@ object BatchConfig {
     var i = 0
     while (i < tokens.length) {
       val token = tokens(i)
-      if (token.startsWith("--") && i + 1 < tokens.length && !tokens(i + 1).startsWith("--")) {
+      if (token.startsWith("--") && token.contains("=")) {
+        // --key=value, as the Perl programs also take it; the value itself comes as its own word when it holds an =
+        val eq = token.indexOf('=')
+        parsed += token.substring(2, eq) -> unquote(token.substring(eq + 1))
+        i += 1
+      } else if (token.startsWith("--") && i + 1 < tokens.length && !tokens(i + 1).startsWith("--")) {
         parsed += token.drop(2) -> unquote(tokens(i + 1))
         i += 2
       } else if (token.startsWith("--")) {

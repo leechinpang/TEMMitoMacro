@@ -19,9 +19,9 @@ against manual tracing.
 | `ROIBatchGen-windows.ijm` | Interactive. Opens each image in a folder; user draws ROIs (press `t` to add each to ROI Manager); saves `ROIs/ROIs-<image>.zip`. |
 | `EM-MitoMorphMacr-windows.ijm` | Batch. Preprocesses each image, thresholds to a binary mask, loads the matching ROI zip, runs Analyze Particles per ROI, saves count masks and `<condition>-Results.csv`, then computes summary metrics (form factor, area-weighted FF, aspect ratio). |
 | `scala/` | sbt project for the same two tools, compiled with Scala 3.3.6. [sbt-imagej](https://github.com/jpsacha/sbt-imagej) 2.2.1 packages the plugin and can start a sandbox ImageJ (`sbt ijRun`). The JAR does not bundle Scala; Fiji supplies scala3-library 3.3.0. |
-| `pdl/` | The two 4000x tools in Perl/PDL: `lib/TEMMito/Lamellar.pm` and `Mito.pm` (outline, features, rule), `bin/classify-lamellar.pl` and `measure-mito.pl` (command lines), `t/` (tests on synthetic bodies). |
-| `profiles/*-4000x.profile` | Every cutoff of the two rules, read by both versions. The line-filter geometry is in the code. |
-| `scripts/build-scala.sh` | Runs `sbt package` and copies the thin JAR to `dist/TEMMitoMacro-scala.jar`. |
+| `pdl/` | The two 4000x tools in Perl/PDL: `lib/TEMMito/Lamellar.pm` and `Mito.pm` (outline, features, rule), `Frames.pm` (tables, images and cell masks for the command lines), `bin/classify-lamellar.pl` and `measure-mito.pl` (command lines), `t/` (tests on synthetic bodies). |
+| `profiles/*-4000x.profile` | Every cutoff of the two rules, read by both versions, the outline tracer's three grey-level cutoffs included. The line-filter geometry is in the code. |
+| `scripts/build-scala.sh` | Packages the plugin as `dist/TEMMitoMacro-scala.jar`, the JAR every script uses by default: with `sbt`, or with `scalac` 3.3.6 against Fiji's `ij.jar` where `sbt` is missing. Git ignores `dist/`, so rebuild after a change or a pull. |
 | `README.md` | Short description; metrics follow Merrill, Flippo & Strack 2017. |
 | `TEMMitoMacro-fixes.patch` | Already applied (commit #2); kept only for reference. Don't re-apply. |
 
@@ -33,31 +33,34 @@ How the Scala side fits together: `Plugins.scala` holds the four Fiji menu comma
 `mito`, `lamellar`, `mito-contours`, `train-empiar`) picks the tool. `EMMitoMorph` mirrors
 the macro and goes through ImageJ commands and the ROI Manager; `mito` runs it.
 `Lamellar` and `Mito` are plain arithmetic on arrays with no ImageJ state. `LamellarRun` and
-`MitoRun` are their batch and Fiji shells, and `Frames` opens the images for both.
+`MitoRun` are their batch and Fiji shells, and `Frames` opens the images for both; `TEMMito::Frames` is
+its Perl twin.
 `Mito` uses the grey scale, tracer and line filter of `Lamellar`, in both languages, so a
 change there moves both tools.
 
 ## Commands
 ```bash
-cd pdl && prove -l t                      # Perl tests, about 10 s
+cd pdl && prove -l t                      # Perl tests, about 12 s
 cd pdl && prove -lv t/mito_measure.t      # one Perl file
 ./scripts/test-scala.sh                   # all Scala tests; needs sbt and a display
 cd scala && sbt "testOnly temmitomacro.LamellarSuite"      # one Scala suite
 ./scripts/build-scala.sh                  # dist/TEMMitoMacro-scala.jar
 ./scripts/compare-ijm-scala.sh            # macro against Scala, synthetic image
+./scripts/compare-pdl-scala-synthetic.sh  # PDL against Scala, both 4000x tools, synthetic frames, 30 s
 ./scripts/compare-pdl-scala-lamellar.sh --images DIR --candidates CSV --cellmasks DIR --only FRAME
 ./scripts/compare-pdl-scala-mito.sh --images DIR --contours CSV --cellmasks DIR --only FRAME
 ```
-`sbt` is not installed on this Mac (checked 2026-12-29), so the lines that need it were not
-run. This does the same with `scalac` 3.3.6 and JUnit, one suite at a time, in zsh:
+`sbt` is not installed on this Mac (checked 2026-12-29). `build-scala.sh` and `compare-ijm-scala.sh`
+do without it (the second opens Fiji twice; on 2026-12-30 it matched 3 particles within 0.0001);
+`test-scala.sh` does not. This runs the tests with `scalac` 3.3.6 and JUnit,
+one suite at a time, in zsh:
 ```bash
 cd scala; B=$(mktemp -d); J=/Applications/Fiji/jars
 CP=$B:$J/ij-1.54p.jar:$(bfs ~/Library/Caches/Coursier -name "munit*_3-1.3.7.jar" -o -name "junit-interface-1.3.7.jar" -o -name "junit-4*.jar" -o -name "hamcrest-core-1.3.jar" | tr "\n" ":")
 scalac -classpath $CP -d $B src/main/scala/temmitomacro/*.scala src/test/scala/temmitomacro/*.scala
 java -Djava.awt.headless=true -cp "$CP$J/scala3-library_3-3.3.0.jar:$J/scala-library-2.13.10.jar" org.junit.runner.JUnitCore temmitomacro.MitoSuite
 ```
-The compare scripts take a plugin built this way through `JAR=` (a jar; `compare-pdl-scala-mito.sh`
-also takes the class folder).
+The PDL/Scala compare scripts take another build through `JAR=` (a jar or a class folder).
 `-Djava.awt.headless=true` breaks `EMMitoMorphIntegrationSuite` (ROI Manager), not the rest.
 That suite's first test opens the ImageJ window; on a busy Mac this alone can pass munit's
 30 s limit and fail the test.
@@ -132,8 +135,26 @@ That suite's first test opens the ImageJ window; on a busy Mac this alone can pa
   read; the last two mean the rule could not look.
 - **Give the batch a cell mask.** Without one the whole frame sets the grey scale, as it does
   in the Fiji menu command: on 168 candidates in 4 frames, 89% of calls stayed the same.
+- **Masks and frames may be 8-bit, or signed or unsigned 16-bit.** ImageJ holds signed pixels with 32768
+  added; `Frames.plane` takes it off. Read pixels through it, not through `getProcessor`.
 - **Two versions, one rule.** Change `Lamellar.pm` and `Lamellar.scala` together, then run
   `compare-pdl-scala-lamellar.sh` on real frames. Cutoffs go in the profile, not in code.
+- **Two shells, one behaviour.** `Frames.pm` and `Frames.scala` take and refuse the same input in the
+  same words: a column that is missing, a cell or profile value that is not a number, an option
+  neither knows (Perl takes no shortened one), `--bar` outside the frame, a colour image, a file name
+  in two subfolders. Both write the same bytes wherever the numbers agree. Change them together;
+  `t/command_lines.t` and `BatchSuite` hold the same cases.
+- **The outline tracer counts grey levels of the file, not of the frame's own scale**: `edge_rise`,
+  `edge_rise_far`, `edge_slack` (1800, 2500, 800) are for 16-bit frames. A frame whose greys span
+  no more than `edge_rise` is refused, where it used to give a table of `untraced`. An 8-bit frame
+  needs its own three values, and bodies it was not fitted to.
+- **A call depends on where the candidate point sits.** With every point moved half a pixel in x and
+  y, 18 of 447 bodies on six INS-1E frames changed class, 10 of them across `turns_min`
+  (2026-12-30, no cell mask). Two candidate lists of the same bodies do not give the same calls,
+  which is one more reason a call is not a count. The Fiji command takes a drawn shape's centre in
+  pixel centres since that date, as the batch does.
+- **Compare two outputs as numbers.** A value one rounding error from whole prints `1` in one
+  language and `1.00000` in the other (1 field in 829 MIN-6 bodies). The compare scripts do.
 - **One magnification.** The profile holds for HT7800 frames at 4000x (366.72 px/µm). Line
   widths and flank gaps are in pixels, so another magnification needs its own validation.
 - **Read bodies blind.** Final classes come from readers who cannot see the treatment group:
@@ -165,6 +186,14 @@ That suite's first test opens the ImageJ window; on a busy Mac this alone can pa
 - Audit: `data/ins1e-mito/audit/AUDIT.md`. Contours: `data/ins1e-mito/contours/`. The original scripts
   in `scripts/grok-original/` there overwrite saved results if run as they are. Git ignores all of it.
 
+## Lamellar bodies and mitochondria in MIN-6 (20000x)
+- `data/min6-lamellar/`, `data/min6-mito/`, `data/min6-isg/` (gitignored). Each has its own CLAUDE.md.
+- **The lamellar rule does not work on these frames**: 62% of lamellar bodies flagged against 64% of
+  everything else. Counts come from blind readers, never from `L?`.
+- **Image folders are not independent fields.** Four pairs show the same cells; `min6-lamellar` merges
+  them into 20 regions, and `min6-mito` drops the 8 bodies outlined twice and tests by region
+  (`key/regions.csv`). `min6-isg` still treats folders as fields.
+
 ## Known issues (code review, Nov 2026)
 Fixed (commit #2, plus #8 on 2026-11-25). Checked by reading the code; none has been
 run on real images yet:
@@ -190,6 +219,8 @@ Still open in the `.ijm` macros:
    The Scala port keeps `exclude` so the numbers match the macro, and says so in
    `README.md`. Changing it would change the numbers.
 11. If the macro aborts mid-run, BlackBackground stays false (restore is only at the end).
+12. The macro leaves Set Measurements as it set it (its own columns, 5 decimals), whatever the
+    user had chosen. Found 2026-12-29.
 
 Scala port, relative to those items:
 5. `<condition>-Summary.csv` is the pooled Log line. `<condition>-PerCell.csv` is one
@@ -199,11 +230,17 @@ Scala port, relative to those items:
    included), and the TIFF name uses the ROI index.
 11. `BlackBackground` and batch mode are restored in `finally`, including when the
    run throws. Non-interactive runs set batch mode on.
+12. The Set Measurements columns and decimals are restored in the same `finally`
+   (`EMMitoMorphIntegrationSuite` checks it).
 
 ## Testing
 The lamellar tests in both languages use the same synthetic bodies (onion, solid, hollow,
 saturated, none), and so do the mitochondria tests (ellipse with straight dark folds); change
-them together.
+them together. `pdl/t/lib/SyntheticBodies.pm` and `SyntheticBodies.scala` draw the same shapes from
+different random streams, so the two test sets agree on classes, not on digits. For digits,
+`compare-pdl-scala-synthetic.sh` writes the Perl frames to disk and runs both versions on them.
+`t/command_lines.t` and `BatchSuite` run the two batch tools themselves, on input that is right
+and on input each has to refuse.
 
 The other Scala tests (`./scripts/test-scala.sh`): metric formulae, per-cell grouping, CSV
 quoting, mixed-calibration detection, and a synthetic 8-bit ellipse fixture

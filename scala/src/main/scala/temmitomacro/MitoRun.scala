@@ -21,51 +21,72 @@ object MitoRun {
   private final case class Body(file: String, condition: String, id: String, contour: Either[Lamellar.Candidate, IndexedSeq[Mito.Pt]])
 
   private def columns(file: File, names: String*): (Seq[Seq[String]], Map[String, Int]) = {
-    val (head, rows) = Csv.read(file)
+    val (head, rows) = Frames.table(file)
     names.filterNot(head.contains).foreach(n => throw new IllegalArgumentException(s"$file has no column $n"))
     (rows, head.zipWithIndex.toMap)
   }
 
   private def readContours(file: File): Seq[Body] = {
     val (rows, at) = columns(file, "file", "body", "x", "y")
-    val order = rows.map(r => (r(at("file")), r(at("body")))).distinct
-    val byBody = rows.groupBy(r => (r(at("file")), r(at("body"))))
+    def key(r: Seq[String]): (String, String) = (Frames.cell(r, at("file")), Frames.cell(r, at("body")))
+    val order = rows.map(key).distinct
+    val byBody = rows.groupBy(key)
     order.map { case key @ (name, id) =>
       val v = byBody(key)
-      Body(name, at.get("condition").fold("")(v.head(_)), id, Right(v.map(r => Mito.Pt(r(at("x")).toDouble, r(at("y")).toDouble)).toIndexedSeq))
+      // every vertex has to hold numbers, by the same test as the Perl program
+      def at2(r: Seq[String], column: String): Double =
+        Lamellar.number(Frames.cell(r, at(column)), s"$file, body $id of $name: $column")
+      Body(name, at.get("condition").fold("")(Frames.cell(v.head, _)), id, Right(v.map(r => Mito.Pt(at2(r, "x"), at2(r, "y"))).toIndexedSeq))
     }
   }
 
   private def readCandidates(file: File): Seq[Body] = {
     val (rows, at) = columns(file, "file", "cand_id", "x", "y", "diam_um")
     rows.map { r =>
-      val c = Lamellar.Candidate(r(at("cand_id")), r(at("x")).toDouble, r(at("y")).toDouble, r(at("diam_um")).toDouble)
-      Body(r(at("file")), at.get("condition").fold("")(r(_)), c.id, Left(c))
+      val (name, id) = (Frames.cell(r, at("file")), Frames.cell(r, at("cand_id")))
+      def at2(column: String): Double = Lamellar.number(Frames.cell(r, at(column)), s"$file, body $id of $name: $column")
+      val c = Lamellar.Candidate(id, at2("x"), at2("y"), at2("diam_um"))
+      Body(name, at.get("condition").fold("")(Frames.cell(r, _)), c.id, Left(c))
     }
   }
 
   private def neighbour(c: Lamellar.Candidate, p: Lamellar.Profile): Lamellar.Neighbour =
     Lamellar.Neighbour(c.x, c.y, math.max(16.0, c.diamUm * p("px_per_um") / 2))
 
-  def runBatch(args: Array[String]): Boolean = {
-    val o = BatchConfig.parseArgs(args)
-    val missing = Seq("images", "out", "profile").filterNot(o.contains)
-    if (missing.nonEmpty || o.contains("contours") == o.contains("candidates")) {
-      Console.err.println("mito-contours needs --images --out --profile and one of --contours and --candidates")
-      return false
+  private val Options = Seq("images", "contours", "candidates", "out", "profile", "cellmasks", "only", "bar")
+
+  /** What is wrong with the input goes to the error stream as one line, as the Perl program prints it. */
+  def runBatch(args: Array[String]): Boolean =
+    try batch(args)
+    catch {
+      case e: IllegalArgumentException if !e.isInstanceOf[NumberFormatException] =>
+        Console.err.println(e.getMessage)
+        false
     }
+
+  private[temmitomacro] def batch(args: Array[String]): Boolean = {
+    val o = Frames.options(args, "mito-contours", Options)
+    val missing = Seq("images", "out", "profile").filterNot(o.contains)
+    if (missing.nonEmpty || o.contains("contours") == o.contains("candidates"))
+      throw new IllegalArgumentException(
+        "mito-contours needs --images --out --profile and one of --contours and --candidates"
+      )
     val p = Mito.loadProfile(new File(o("profile")))
-    val bar = o.get("bar").map(_.toInt).getOrElse(144)
+    val bar = Frames.bar(o)
     val bodies = o.get("contours").map(f => readContours(new File(f))).getOrElse(readCandidates(new File(o("candidates"))))
     val rows = bodies.groupBy(_.file).toSeq.sortBy(_._1).filter(b => Frames.wanted(b._1, o.get("only"))).flatMap {
       case (name, here) =>
         val ctx = Frames.context(name, new File(o("images")), o.get("cellmasks"), bar, p)
         val cands = here.flatMap(_.contour.left.toOption)
         val done = here.map { b =>
-          val contour = b.contour.fold(
-            c => Mito.outlineContour(ctx, c, cands.filter(_.id != c.id).map(neighbour(_, p)), p), Some(_)
-          )
-          val f = contour.map(Mito.features(ctx, _, p))
+          val f =
+            try b.contour.fold(
+              c => Mito.outlineContour(ctx, c, cands.filter(_.id != c.id).map(neighbour(_, p)), p), Some(_)
+            ).map(Mito.features(ctx, _, p))
+            catch {
+              case e: IllegalArgumentException =>
+                throw new IllegalArgumentException(s"${Frames.stem(name)} ${b.id}: ${e.getMessage}")
+            }
           Seq(b.file, b.condition, b.id) ++ f.fold(FeatureNames.map(_ => "0"))(values(_).map(Frames.num)) :+ Mito.classify(f, p)
         }
         Console.err.println(s"${Frames.stem(name)}: ${here.length} bodies")
@@ -83,7 +104,7 @@ object MitoRun {
     rois.find(!_.isArea).foreach { r =>
       throw new IllegalArgumentException(s"${Option(r.getName).getOrElse("a selection")} is not an outline: draw round the body")
     }
-    val ctx = Lamellar.context(Frames.plane(imp, imp.getHeight - bar), None, p)
+    val ctx = Lamellar.context(Frames.plane(imp, Frames.rows(imp.getHeight, bar, imp.getTitle)), None, p)
     val table = new ResultsTable()
     val overlay = new Overlay()
     rois.zipWithIndex.foreach { case (roi, i) =>
@@ -91,7 +112,9 @@ object MitoRun {
       val drawn = roi.getFloatPolygon
       // an ImageJ outline runs along pixel corners; a contour here runs through pixel centres
       val contour = (0 until drawn.npoints).map(k => Mito.Pt(drawn.xpoints(k) - 0.5, drawn.ypoints(k) - 0.5))
-      val f = Mito.features(ctx, contour, p)
+      val f =
+        try Mito.features(ctx, contour, p)
+        catch { case e: IllegalArgumentException => throw new IllegalArgumentException(s"$name: ${e.getMessage}") }
       val label = Mito.classify(Some(f), p)
       table.incrementCounter()
       table.addValue("Image", imp.getTitle)

@@ -25,24 +25,39 @@ object LamellarRun {
   }
 
   private def readRows(file: File): Seq[Row] = {
-    val (head, rows) = Csv.read(file)
+    val (head, rows) = Frames.table(file)
     val at = Seq("file", "cand_id", "x", "y", "diam_um").map { name =>
       val i = head.indexOf(name)
       if (i < 0) throw new IllegalArgumentException(s"$file has no column $name")
       i
     }
-    rows.map(r => Row(r(at(0)), r(at(1)), r(at(2)), r(at(3)), r(at(4))))
+    rows.map { r =>
+      val row = Row(Frames.cell(r, at(0)), Frames.cell(r, at(1)), Frames.cell(r, at(2)), Frames.cell(r, at(3)), Frames.cell(r, at(4)))
+      // every row has to hold numbers, by the same test as the Perl program
+      Seq("x" -> row.x, "y" -> row.y, "diam_um" -> row.diam).foreach { case (name, text) =>
+        Lamellar.number(text, s"$file, body ${row.id} of ${row.file}: $name")
+      }
+      row
+    }
   }
 
-  def runBatch(args: Array[String]): Boolean = {
-    val o = BatchConfig.parseArgs(args)
-    val missing = Seq("images", "candidates", "out", "profile").filterNot(o.contains)
-    if (missing.nonEmpty) {
-      Console.err.println(s"lamellar needs ${missing.map("--" + _).mkString(" ")}")
-      return false
+  private val Options = Seq("images", "candidates", "out", "profile", "cellmasks", "neighbours", "only", "bar")
+
+  /** What is wrong with the input goes to the error stream as one line, as the Perl program prints it. */
+  def runBatch(args: Array[String]): Boolean =
+    try batch(args)
+    catch {
+      case e: IllegalArgumentException if !e.isInstanceOf[NumberFormatException] =>
+        Console.err.println(e.getMessage)
+        false
     }
+
+  private[temmitomacro] def batch(args: Array[String]): Boolean = {
+    val o = Frames.options(args, "lamellar", Options)
+    val missing = Seq("images", "candidates", "out", "profile").filterNot(o.contains)
+    if (missing.nonEmpty) throw new IllegalArgumentException(s"lamellar needs ${missing.map("--" + _).mkString(" ")}")
     val p = Lamellar.loadProfile(new File(o("profile")))
-    val bar = o.get("bar").map(_.toInt).getOrElse(144)
+    val bar = Frames.bar(o)
     val rows = readRows(new File(o("candidates")))
     val separate = o.get("neighbours").map(f => readRows(new File(f)))
     val images = new File(o("images"))
@@ -53,7 +68,12 @@ object LamellarRun {
         val all = separate.getOrElse(cands.toSeq).filter(_.file == name)
         val done = cands.map { c =>
           val nbs = all.filter(n => separate.isDefined || n.id != c.id).map(_.neighbour(p))
-          val f = Lamellar.features(ctx, c.candidate, nbs, p)
+          val f =
+            try Lamellar.features(ctx, c.candidate, nbs, p)
+            catch {
+              case e: IllegalArgumentException =>
+                throw new IllegalArgumentException(s"${Frames.stem(name)} ${c.id}: ${e.getMessage}")
+            }
           Seq(c.file, c.id, c.x, c.y, c.diam) ++ values(f).map(Frames.num) :+ Lamellar.classify(f, p)
         }
         Console.err.println(s"${Frames.stem(name)}: ${cands.length} candidates")
@@ -65,11 +85,12 @@ object LamellarRun {
   }
 
   /** Fiji: classify each body marked by the selection, or by the ROI Manager when nothing is selected.
-    * A drawn shape gives centre and size; a point takes the size asked for in the dialog.
+    * A drawn shape gives centre and size; a point takes the size asked for in the dialog and is used as it is
+    * (ImageJ gives a click the number of its pixel unless the view is zoomed in).
     */
   def runOnImage(imp: ImagePlus, rois: Seq[Roi], pointDiamUm: Double, bar: Int, p: Lamellar.Profile): ResultsTable = {
     Frames.checkScale(imp, p)
-    val im = Frames.plane(imp, imp.getHeight - bar)
+    val im = Frames.plane(imp, Frames.rows(imp.getHeight, bar, imp.getTitle))
     val ctx = Lamellar.context(im, None, p)
     val cands = rois.zipWithIndex.flatMap { case (roi, i) =>
       val name = Option(roi.getName).getOrElse((i + 1).toString)
@@ -81,7 +102,8 @@ object LamellarRun {
       } else {
         val b = roi.getFloatBounds
         val diam = math.sqrt(b.getWidth * b.getHeight) / p("px_per_um")
-        Seq(Lamellar.Candidate(name, b.getCenterX, b.getCenterY, diam))
+        // a shape is bounded by pixel corners; a candidate is in pixel centres, half a pixel less
+        Seq(Lamellar.Candidate(name, b.getCenterX - 0.5, b.getCenterY - 0.5, diam))
       }
     }
     val nbs = cands.map(c => c.id -> Lamellar.Neighbour(c.x, c.y, math.max(16.0, c.diamUm * p("px_per_um") / 2)))

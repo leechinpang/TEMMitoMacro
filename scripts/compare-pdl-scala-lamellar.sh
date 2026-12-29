@@ -4,7 +4,7 @@
 # printed digits. Arguments go to both programs, for example:
 #   scripts/compare-pdl-scala-lamellar.sh --images DIR --candidates CSV --cellmasks DIR --only DMSO-29
 # Needs a perl with PDL (PERL=...), a JDK, mlr, Fiji's jars (FIJI_JARS=...) and a built plugin
-# (JAR=..., default dist/TEMMitoMacro-scala.jar).
+# (JAR=..., a jar or a class folder, default dist/TEMMitoMacro-scala.jar).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -13,7 +13,7 @@ FIJI_JARS="${FIJI_JARS:-/Applications/Fiji/jars}"
 JAR="${JAR:-$ROOT/dist/TEMMitoMacro-scala.jar}"
 PROFILE="${PROFILE:-$ROOT/profiles/lamellar-4000x.profile}"
 [[ $# -gt 0 ]] || { sed -n '2,8p' "$0"; exit 2; }
-[[ -f "$JAR" ]] || { echo "no $JAR: run scripts/build-scala.sh" >&2; exit 2; }
+[[ -e "$JAR" ]] || { echo "no $JAR: run scripts/build-scala.sh" >&2; exit 2; }
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

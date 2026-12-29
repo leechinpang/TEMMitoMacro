@@ -8,6 +8,7 @@ use FindBin qw($Bin);
 use lib "$Bin/../lib", "$Bin/lib";
 use Test2::V0 '!float';
 use Test2::Plugin::NoWarnings;
+use Path::Tiny qw(path);
 use PDL;
 use TEMMito::Lamellar qw(load_profile frame_context trace_outline polar_mask features classify box_blur);
 use SyntheticBodies qw(frame);
@@ -22,9 +23,22 @@ sub measure (%o) {
     return features($ctx, { x => $w / 2 + ($o{off} // 0), y => $h / 2, diam_um => 2 * $r / $P->{px_per_um} }, [], $P);
 }
 
-subtest 'box blur repeats the edge pixel, as conv2d Reflect does' => sub {
+subtest 'box blur mirrors the image about its border, as conv2d Reflect does' => sub {
     my $im = (sequence(5)**2)->dummy(1, 5)->sever;
     is [ box_blur($im, 1)->slice(':,(2)')->list ], [ map { $_ / 3 } 1, 5, 14, 29, 41 ];
+    # At 2 px the first pixel outside is the edge pixel and the second is the one next to it:
+    # 1 + 0 + 0 + 1 + 4. Repeating the edge pixel would give 0 + 0 + 0 + 1 + 4.
+    my $wide = (sequence(6)**2)->dummy(1, 6)->sever;
+    is [ box_blur($wide, 2)->slice(':,(3)')->list ], [ map { $_ / 5 } 6, 14, 30, 55, 79, 91 ];
+};
+
+subtest 'a profile has to hold every needed number, as a number' => sub {
+    my $file = Path::Tiny->tempfile;
+    $file->spew_utf8("px_per_um=366.72\n");
+    like dies { load_profile("$file") }, qr/lacks: .*turns_min/, 'a missing number';
+    $file->spew_utf8(path("$Bin/../../profiles/lamellar-4000x.profile")->slurp_utf8 =~ s/^turns_min=.*$/turns_min=O.3/mr);
+    like dies { load_profile("$file") }, qr/turns_min is not a number: O\.3/, 'a letter O for a zero';
+    is $P->{edge_rise}, 1800, 'the shipped profile states the outline cutoffs';
 };
 
 subtest 'outline recovers a known radius' => sub {
@@ -75,6 +89,31 @@ subtest 'the class does not depend on brightness or gain' => sub {
         my $f = features(frame_context($j, undef, $P), { x => 160, y => 160, diam_um => 120 / $P->{px_per_um} }, [], $P);
         [ sprintf('%.1f', $f->{turns}), sprintf('%.2f', $f->{u_mean}) ] } [ 1, 0 ], [ 0.6, 4000 ];
     is $c[1], $c[0];
+};
+
+# The outline is found from rises of more than 1800 grey levels, so it depends on how the file
+# counts grey. Before this was said anywhere, an 8-bit frame gave a full table of 'untraced'.
+subtest 'the outline cutoffs are grey levels of the file' => sub {
+    my $im8 = (frame(kind => 'onion')->double / 256)->rint;
+    my $c   = { x => 100, y => 100, diam_um => 120 / $P->{px_per_um} };
+    like dies { features(frame_context($im8, undef, $P), $c, [], $P) }, qr/span \d+ levels.*no outline can be traced/,
+        'an 8-bit frame is refused';
+    my $p8 = { %$P, map { $_ => $P->{$_} / 256 } qw(edge_rise edge_rise_far edge_slack) };
+    is classify(features(frame_context($im8, undef, $p8), $c, [], $p8), $p8), 'L?', 'and read with cutoffs in its own levels';
+    my $none = { %$P, edge_rise => 25000 };     # the body stands 21000 above its inside
+    is classify(features(frame_context(frame(kind => 'onion'), undef, $none), $c, [], $none), $none), 'untraced',
+        'a cutoff no rise reaches leaves the body untraced';
+};
+
+subtest 'a point outside the frame is at the edge, however far' => sub {
+    my $ctx = frame_context(frame(kind => 'onion'), undef, $P);
+    for my $at ([ 5000, 100 ], [ -5000, 100 ], [ 100, 5000 ], [ 199.6, 100 ]) {
+        my $f = features($ctx, { x => $at->[0], y => $at->[1], diam_um => 120 / $P->{px_per_um} }, [], $P);
+        is [ classify($f, $P), $f->{found} ], [ 'edge', 0 ], "at @$at";
+    }
+    # 199.4 is in the last pixel: looked at, and still at the edge
+    my $in = features($ctx, { x => 199.4, y => 100, diam_um => 120 / $P->{px_per_um} }, [], $P);
+    is classify($in, $P), 'edge', 'a point in the last pixel';
 };
 
 subtest 'a body cut by the frame edge is not classified as if it were whole' => sub {

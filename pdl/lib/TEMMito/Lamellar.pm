@@ -11,20 +11,33 @@ use Path::Tiny qw(path);
 use PDL;
 use PDL::Image2D qw(conv2d);
 
-our @EXPORT_OK = qw(load_profile box_blur frame_context trace_outline polar_mask speckle line_filter line_crest features classify);
+our @EXPORT_OK = qw(load_profile number box_blur frame_context trace_outline polar_mask speckle line_filter line_crest features classify);
 
 use constant PI   => 3.141592653589793;
 use constant NRAY => 72;      # outline rays
 
 use constant NEED => qw(px_per_um black_q cyto_q interior line_snr line_flank_u turns_min min_speckle sat_u dark_u);
 
+# The outline tracer's three cutoffs, in the grey levels of the file and not on the frame's own
+# scale. A profile may give them; these are the values the 16-bit HT7800 frames were traced with.
+use constant EDGE => { edge_rise => 1800, edge_rise_far => 2500, edge_slack => 800 };
+
+# A plain decimal number, by the same test as Frames.scala. Perl would read "O.3" as 0 and go
+# on, and then every body reaches turns_min.
+sub number ($text, $what) {
+    die "$what is not a number: " . ($text // '') . "\n"
+        unless defined $text && $text =~ /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z/;
+    return $text + 0;
+}
+
 sub load_profile ($file, @need) {
     @need = NEED unless @need;
+    die "no profile $file\n" unless -f $file;
     my %p;
     for my $line (path($file)->lines_utf8({ chomp => 1 })) {
         next if $line =~ /^\s*(?:#|$)/;
         my ($k, $v) = $line =~ /^\s*(\w+)\s*=\s*(\S+)\s*$/ or die "bad profile line: $line\n";
-        $p{$k} = $v;
+        $p{$k} = number($v, "profile $file: $k");
     }
     my @missing = grep { !defined $p{$_} } @need;
     die "profile $file lacks: @missing\n" if @missing;
@@ -32,7 +45,8 @@ sub load_profile ($file, @need) {
 }
 
 # Mean over a (2r+1) square. Sums stay whole numbers in double precision, so any order of
-# addition gives the same value. The edge pixel is repeated outside the image.
+# addition gives the same value. Outside the image the image is mirrored about its border: the
+# first pixel outside is the edge pixel again, the second is the one next to it.
 sub box_blur ($im, $r) {
     my $k = 2 * $r + 1;
     my $s = conv2d($im->double, ones(double, $k, 1), { Boundary => 'Reflect' });
@@ -95,13 +109,13 @@ sub _rise_at ($p, $r) {
     return ($p->[ $r + 1 ] + $p->[ $r + 2 ] + $p->[ $r + 3 ]) / 3 - ($p->[ $r - 3 ] + $p->[ $r - 2 ] + $p->[ $r - 1 ]) / 3;
 }
 
-sub _peak_radius ($p, $rlo, $rhi, $cut = undef) {
+sub _peak_radius ($p, $rlo, $rhi, $cut = undef, $slack = 0) {
     my ($best_r, $best) = (undef, -1e9);
     for my $r ($rlo .. $rhi) {
         my $rise = _rise_at($p, $r) // next;
         if (defined $cut) {
             next unless ($p->[ $r - 3 ] + $p->[ $r - 2 ] + $p->[ $r - 1 ]) / 3 < $cut
-                     && ($p->[ $r + 1 ] + $p->[ $r + 2 ] + $p->[ $r + 3 ]) / 3 > $cut - 800;
+                     && ($p->[ $r + 1 ] + $p->[ $r + 2 ] + $p->[ $r + 3 ]) / 3 > $cut - $slack;
         }
         ($best, $best_r) = ($rise, $r) if $rise > $best;
     }
@@ -142,7 +156,7 @@ sub _ray_limit ($cx, $cy, $ang, $rhi, $req, $nbs) {
     return $rhi;
 }
 
-sub _trace_body ($crop, $cx, $cy, $req, $nbs, $cut) {
+sub _trace_body ($crop, $cx, $cy, $req, $nbs, $cut, $e) {
     my ($cw, $ch) = $crop->dims;
     my $rmax = int(0.48 * ($cw < $ch ? $cw : $ch));
     my @prof = _rays($crop, $cx, $cy, $rmax);
@@ -155,9 +169,9 @@ sub _trace_body ($crop, $cx, $cy, $req, $nbs, $cut) {
         push @lim, $rhi;
         my $p = $prof[$k];
         if (!$p || $rhi <= $rlo) { push @peaks, undef; next }
-        my ($pr, $rise) = _peak_radius($p, $rlo, $rhi, $cut);
-        ($pr, $rise) = _peak_radius($p, $rlo, $rhi) if !defined $pr || $rise < 1800;
-        push @peaks, $rise > 1800 ? $pr : undef;
+        my ($pr, $rise) = _peak_radius($p, $rlo, $rhi, $cut, $e->{edge_slack});
+        ($pr, $rise) = _peak_radius($p, $rlo, $rhi) if !defined $pr || $rise < $e->{edge_rise};
+        push @peaks, $rise > $e->{edge_rise} ? $pr : undef;
     }
     my @pv = grep { defined } @peaks;
     return (undef, scalar @pv) if @pv < 36;
@@ -168,10 +182,10 @@ sub _trace_body ($crop, $cx, $cy, $req, $nbs, $cut) {
         if ($p && defined $edge && $edge < 0.84 * $coarse) {
             my $bhi = int(1.18 * $coarse); $bhi = $lim[$k] if $bhi > $lim[$k];
             if ($bhi > $edge + 6) {
-                my ($pr, $rise) = _peak_radius($p, $edge + 6, $bhi, $cut);
+                my ($pr, $rise) = _peak_radius($p, $edge + 6, $bhi, $cut, $e->{edge_slack});
                 ($pr, $rise) = _peak_radius($p, $edge + 6, $bhi) if !defined $pr;
                 my $here = _rise_at($p, $edge) // 0;
-                $edge = $pr if defined $pr && $rise > 2500 && $rise > 0.70 * $here;
+                $edge = $pr if defined $pr && $rise > $e->{edge_rise_far} && $rise > 0.70 * $here;
             }
         }
         push @raw, $edge;
@@ -234,6 +248,16 @@ sub polar_mask ($cw, $ch, $cx, $cy, $radii, $scale = 1) {
 
 # c: { x, y, diam_um }. nbs: neighbouring candidates in frame coordinates, { x, y, req }.
 sub trace_outline ($ctx, $c, $nbs, $p) {
+    my %e = map { $_ => $p->{$_} // EDGE->{$_} } keys EDGE->%*;
+    # An outline point is a rise of more than edge_rise grey levels. Where the whole frame spans
+    # no more than that, as an 8-bit frame does, every body would come out untraced.
+    $ctx->{span} //= $ctx->{blur}->max - $ctx->{blur}->min;
+    die sprintf("the frame's greys span %.0f levels, no more than edge_rise (%.0f): no outline can be traced. "
+        . "The tracer's cutoffs are for 16-bit frames.\n", $ctx->{span}, $e{edge_rise}) if $ctx->{span} <= $e{edge_rise};
+    # A point that is not in the frame has nothing round it to trace. Pixel centres are whole
+    # numbers, so the frame reaches half a pixel beyond the first and the last of them.
+    return { traced => 0, found => 0 }
+        if $c->{x} < -0.5 || $c->{y} < -0.5 || $c->{x} > $ctx->{w} - 0.5 || $c->{y} > $ctx->{h} - 0.5;
     my $req = $c->{diam_um} * $p->{px_per_um} / 2; $req = 30 if $req < 30;
     my $rad = int($req * 2.8 + 24);
     my ($x0, $y0) = map { my $v = int($_ - $rad); $v < 0 ? 0 : $v } $c->{x}, $c->{y};
@@ -246,7 +270,7 @@ sub trace_outline ($ctx, $c, $nbs, $p) {
         grep { sqrt(($_->{x} - $c->{x})**2 + ($_->{y} - $c->{y})**2) <= 280 } @$nbs;
     my ($cx, $cy) = ($c->{x} - $x0, $c->{y} - $y0);
     my %o = (x0 => $x0, y0 => $y0, cw => $cw, ch => $ch, traced => 0, blur => $crop);
-    my ($radii, $found) = _trace_body($crop, $cx, $cy, $req, \@nb, $cut);
+    my ($radii, $found) = _trace_body($crop, $cx, $cy, $req, \@nb, $cut, \%e);
     return { %o, found => $found } unless $radii;
     my $idx = which(polar_mask($cw, $ch, $cx, $cy, $radii));
     if ($idx->nelem >= 20) {
@@ -254,7 +278,7 @@ sub trace_outline ($ctx, $c, $nbs, $p) {
         my $nx = int(($idx % $cw)->daverage->sclr);
         my $ny = int(($idx / $cw)->daverage->sclr);
         if (sqrt(($nx - $cx)**2 + ($ny - $cy)**2) <= 6) {
-            my ($r2, $f2) = _trace_body($crop, $nx, $ny, $req, \@nb, $cut);
+            my ($r2, $f2) = _trace_body($crop, $nx, $ny, $req, \@nb, $cut, \%e);
             ($radii, $found, $cx, $cy) = ($r2, $f2, $nx, $ny) if $r2;
         }
     }

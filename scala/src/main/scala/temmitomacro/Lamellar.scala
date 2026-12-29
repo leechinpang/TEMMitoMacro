@@ -15,7 +15,25 @@ object Lamellar {
 
   final case class Profile(values: Map[String, Double]) {
     def apply(key: String): Double = values(key)
+    def getOrElse(key: String, default: Double): Double = values.getOrElse(key, default)
   }
+
+  /** The outline tracer's three cutoffs, in the grey levels of the file and not on the frame's own scale. A profile
+    * may give them; these are the values the 16-bit HT7800 frames were traced with.
+    */
+  final case class Edge(rise: Double, riseFar: Double, slack: Double)
+
+  def edge(p: Profile): Edge =
+    Edge(p.getOrElse("edge_rise", 1800), p.getOrElse("edge_rise_far", 2500), p.getOrElse("edge_slack", 800))
+
+  private val Decimal = """[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?""".r
+
+  /** A plain decimal number, by the same test as pdl/lib/TEMMito/Lamellar.pm. toDouble alone also takes NaN, 1d and
+    * hexadecimal, which the Perl version reads as something else.
+    */
+  def number(text: String, what: String): Double =
+    if (text != null && Decimal.matches(text)) text.toDouble
+    else throw new IllegalArgumentException(s"$what is not a number: ${Option(text).getOrElse("")}")
 
   private val Required = Seq(
     "px_per_um", "black_q", "cyto_q", "interior", "line_snr", "line_flank_u", "turns_min",
@@ -25,11 +43,13 @@ object Lamellar {
   def loadProfile(file: File): Profile = loadProfile(file, Required)
 
   def loadProfile(file: File, required: Seq[String]): Profile = {
+    if (!file.isFile) throw new IllegalArgumentException(s"no profile $file")
     val text = new String(Files.readAllBytes(file.toPath), StandardCharsets.UTF_8)
     val pairs = text.split("\n").iterator.map(_.trim).filter(l => l.nonEmpty && !l.startsWith("#")).map { line =>
       val eq = line.indexOf('=')
       if (eq < 1) throw new IllegalArgumentException(s"bad profile line: $line")
-      line.substring(0, eq).trim -> line.substring(eq + 1).trim.toDouble
+      val key = line.substring(0, eq).trim
+      key -> number(line.substring(eq + 1).trim, s"profile $file: $key")
     }.toMap
     val missing = required.filterNot(pairs.contains)
     if (missing.nonEmpty) throw new IllegalArgumentException(s"profile $file lacks: ${missing.mkString(" ")}")
@@ -61,7 +81,9 @@ object Lamellar {
 
   private def reflect(i: Int, n: Int): Int = if (i < 0) -i - 1 else if (i >= n) 2 * n - 1 - i else i
 
-  /** Mean over a (2r+1) square; the edge pixel is repeated outside, as PDL's conv2d Reflect does. */
+  /** Mean over a (2r+1) square. Outside the image the image is mirrored about its border, as PDL's conv2d Reflect
+    * does: the first pixel outside is the edge pixel again, the second is the one next to it.
+    */
   def boxBlur(im: Plane, r: Int): Plane = {
     val (w, h) = (im.w, im.h)
     val k = 2 * r + 1
@@ -98,6 +120,9 @@ object Lamellar {
   final case class Context(black: Double, cyto: Double, fine: Plane, blur: Plane) {
     def w: Int = blur.w
     def h: Int = blur.h
+
+    /** Brightest less darkest grey of the blurred frame, in the grey levels of the file. */
+    lazy val span: Double = blur.data.max - blur.data.min
   }
 
   def context(im: Plane, cell: Option[Array[Boolean]], p: Profile): Context = {
@@ -149,10 +174,12 @@ object Lamellar {
   private def riseAt(p: Array[Double], r: Int): Option[Double] =
     if (r < 5 || r + 3 > p.length - 1) None else Some(outer(p, r) - inner(p, r))
 
-  private def peakRadius(p: Array[Double], rlo: Int, rhi: Int, cut: Option[Double]): Option[(Int, Double)] = {
+  private def peakRadius(
+      p: Array[Double], rlo: Int, rhi: Int, cut: Option[Double], slack: Double = 0
+  ): Option[(Int, Double)] = {
     var best: Option[(Int, Double)] = None
     for (r <- rlo to rhi; rise <- riseAt(p, r)) {
-      val allowed = cut.forall(c => inner(p, r) < c && outer(p, r) > c - 800)
+      val allowed = cut.forall(c => inner(p, r) < c && outer(p, r) > c - slack)
       if (allowed && best.forall(rise > _._2)) best = Some((r, rise))
     }
     best
@@ -194,7 +221,7 @@ object Lamellar {
   }
 
   private def traceBody(
-      crop: Plane, cx: Double, cy: Double, req: Double, nbs: Seq[Neighbour], cut: Double
+      crop: Plane, cx: Double, cy: Double, req: Double, nbs: Seq[Neighbour], cut: Double, e: Edge
   ): (Option[Array[Double]], Int) = {
     val rmax = (0.48 * math.min(crop.w, crop.h)).toInt
     val rlo = math.max(12, (0.72 * req).toInt)
@@ -204,8 +231,8 @@ object Lamellar {
     }
     val peaks: Array[Option[Double]] = Array.tabulate(NRay) { k =>
       prof(k).filter(_ => lim(k) > rlo).flatMap { p =>
-        val first = peakRadius(p, rlo, lim(k).toInt, Some(cut)).filter(_._2 >= 1800)
-        first.orElse(peakRadius(p, rlo, lim(k).toInt, None)).filter(_._2 > 1800).map(_._1.toDouble)
+        val first = peakRadius(p, rlo, lim(k).toInt, Some(cut), e.slack).filter(_._2 >= e.rise)
+        first.orElse(peakRadius(p, rlo, lim(k).toInt, None)).filter(_._2 > e.rise).map(_._1.toDouble)
       }
     }
     val pv = peaks.flatten.toSeq
@@ -217,9 +244,10 @@ object Lamellar {
           val blo = edge.toInt + 6
           val bhi = math.min((1.18 * coarse).toInt.toDouble, lim(k))
           val later =
-            if (bhi > blo) peakRadius(p, blo, bhi.toInt, Some(cut)).orElse(peakRadius(p, blo, bhi.toInt, None)) else None
+            if (bhi > blo) peakRadius(p, blo, bhi.toInt, Some(cut), e.slack).orElse(peakRadius(p, blo, bhi.toInt, None))
+            else None
           val here = riseAt(p, edge.toInt).getOrElse(0.0)
-          later.filter { case (_, rise) => rise > 2500 && rise > 0.70 * here }.map(_._1.toDouble).orElse(Some(edge))
+          later.filter { case (_, rise) => rise > e.riseFar && rise > 0.70 * here }.map(_._1.toDouble).orElse(Some(edge))
         case (_, edge) => edge
       }
     }
@@ -281,6 +309,18 @@ object Lamellar {
 
   /** The outline, or the number of rays found when too few agree on one. */
   def traceOutline(ctx: Context, c: Candidate, nbs: Seq[Neighbour], p: Profile): Either[Int, Outline] = {
+    val e = edge(p)
+    // An outline point is a rise of more than edge_rise grey levels. Where the whole frame spans no more than that,
+    // as an 8-bit frame does, every body would come out untraced.
+    if (ctx.span <= e.rise)
+      throw new IllegalArgumentException(
+        "the frame's greys span %.0f levels, no more than edge_rise (%.0f): no outline can be traced. ".formatLocal(
+          java.util.Locale.ROOT, ctx.span, e.rise
+        ) + "The tracer's cutoffs are for 16-bit frames."
+      )
+    // A point that is not in the frame has nothing round it to trace. Pixel centres are whole numbers, so the frame
+    // reaches half a pixel beyond the first and the last of them.
+    if (c.x < -0.5 || c.y < -0.5 || c.x > ctx.w - 0.5 || c.y > ctx.h - 0.5) return Left(0)
     val req = math.max(30.0, c.diamUm * p("px_per_um") / 2)
     val rad = (req * 2.8 + 24).toInt
     val x0 = math.max(0, (c.x - rad).toInt)
@@ -292,7 +332,7 @@ object Lamellar {
     val near = nbs.filter(n => math.sqrt(math.pow(n.x - c.x, 2) + math.pow(n.y - c.y, 2)) <= 280)
       .map(n => Neighbour(n.x - x0, n.y - y0, n.req))
     val (cx, cy) = (c.x - x0, c.y - y0)
-    traceBody(crop, cx, cy, req, near, cut) match {
+    traceBody(crop, cx, cy, req, near, cut, e) match {
       case (None, found) => Left(found)
       case (Some(radii), found) =>
         val rough = Outline(x0, y0, crop, cx, cy, radii, found)
@@ -302,7 +342,7 @@ object Lamellar {
         val ny = (idx.map(i => (i / crop.w).toDouble).sum / math.max(1, idx.length)).toInt.toDouble
         val centred =
           if (idx.length >= 20 && math.sqrt(math.pow(nx - cx, 2) + math.pow(ny - cy, 2)) <= 6)
-            traceBody(crop, nx, ny, req, near, cut) match {
+            traceBody(crop, nx, ny, req, near, cut, e) match {
               case (Some(r2), f2) => rough.copy(cx = nx, cy = ny, radii = r2, found = f2)
               case _ => rough
             }

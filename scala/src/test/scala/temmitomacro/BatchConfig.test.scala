@@ -7,6 +7,11 @@ class BatchConfigSuite extends munit.FunSuite {
     assertEquals(parsed.get("condition"), Some("control"))
   }
 
+  test("--key=value is the same as --key value") {
+    val parsed = BatchConfig.parseArgs(Array("--input=/data/TEM run", "--bar=0", "--condition", "a=b", "--only", "DMSO-29"))
+    assertEquals(parsed, Map("input" -> "/data/TEM run", "bar" -> "0", "condition" -> "a=b", "only" -> "DMSO-29"))
+  }
+
   test("plugin argument string accepts quoted paths") {
     val parsed = BatchConfig.parseArgs(Array("""--input "/data/TEM run" --condition treatment --suffix .tif"""))
     assertEquals(parsed.get("input"), Some("/data/TEM run"))

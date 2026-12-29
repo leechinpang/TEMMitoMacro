@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run the original EM-MitoMorph processing steps and the Scala port on the same
-# synthetic folder and compare particle measurements. Requires Fiji and sbt.
+# synthetic folder and compare particle measurements. Requires Fiji, and sbt or
+# a scalac of the version in scala/build.sbt (as scripts/build-scala.sh does).
 # ROI Manager needs a display. Linux without DISPLAY uses xvfb-run. macOS Aqua
 # has no DISPLAY and no xvfb, so the launcher runs directly.
 set -euo pipefail
@@ -29,9 +30,12 @@ else
   echo "Fiji launcher not found at $FIJI. Set FIJI=/path/to/fiji." >&2
   exit 1
 fi
+version="$(sed -n 's/^scalaVersion := "\(.*\)"/\1/p' "$ROOT/scala/build.sbt")"
 if ! command -v sbt >/dev/null 2>&1; then
-  echo "sbt is required." >&2
-  exit 1
+  if ! command -v scalac >/dev/null 2>&1 || ! scalac -version 2>&1 | grep -qF "version $version "; then
+    echo "Needs sbt, or scalac $version on PATH." >&2
+    exit 1
+  fi
 fi
 
 if [[ ! -f "$ROOT/dist/TEMMitoMacro-scala.jar" ]]; then
@@ -39,7 +43,16 @@ if [[ ! -f "$ROOT/dist/TEMMitoMacro-scala.jar" ]]; then
 fi
 
 mkdir -p "$MACRO_DIR" "$SCALA_DIR" "$WORKDIR/plugins"
-(cd "$ROOT/scala" && sbt -batch --error "Test/runMain temmitomacro.WriteFixtures $MACRO_DIR") >/dev/null
+if command -v sbt >/dev/null 2>&1; then
+  (cd "$ROOT/scala" && sbt -batch --error "Test/runMain temmitomacro.WriteFixtures $MACRO_DIR") >/dev/null
+else
+  # No sbt: compile the two fixture sources against the built plugin and Fiji's jars.
+  jars="$(dirname "$FIJI")/jars"
+  mkdir -p "$WORKDIR/fixtures"
+  scalac -classpath "$ROOT/dist/TEMMitoMacro-scala.jar:$jars/*" -d "$WORKDIR/fixtures" \
+    "$ROOT"/scala/src/test/scala/temmitomacro/SyntheticFixtures.scala "$ROOT"/scala/src/test/scala/temmitomacro/WriteFixtures.scala
+  java -cp "$WORKDIR/fixtures:$ROOT/dist/TEMMitoMacro-scala.jar:$jars/*" temmitomacro.WriteFixtures "$MACRO_DIR" >/dev/null
+fi
 cp -a "$MACRO_DIR/." "$SCALA_DIR/"
 
 # Headless stand-in for the interactive .ijm dialogs. Processing steps are copied

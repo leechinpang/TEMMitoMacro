@@ -74,6 +74,23 @@ class EMMitoMorphIntegrationSuite extends munit.FunSuite {
     assert(countMask.isFile, s"missing ${countMask.getAbsolutePath}")
   }
 
+  test("the user's Set Measurements choice is there again after a run") {
+    val dir = Files.createTempDirectory("temmito-scala-settings-").toFile
+    dir.deleteOnExit()
+    SyntheticFixtures.writeConditionFolder(dir)
+    val (measurements, precision) = (ij.plugin.filter.Analyzer.getMeasurements, ij.plugin.filter.Analyzer.getPrecision)
+    try {
+      ij.plugin.filter.Analyzer.setMeasurements(ij.measure.Measurements.MEAN)
+      ij.plugin.filter.Analyzer.setPrecision(2)
+      assert(EMMitoMorph.run(Array("--input", dir.getAbsolutePath, "--condition", "control", "--suffix", ".tif")))
+      assertEquals(ij.plugin.filter.Analyzer.getMeasurements, ij.measure.Measurements.MEAN)
+      assertEquals(ij.plugin.filter.Analyzer.getPrecision, 2)
+    } finally {
+      ij.plugin.filter.Analyzer.setMeasurements(measurements)
+      ij.plugin.filter.Analyzer.setPrecision(precision)
+    }
+  }
+
   test("a re-run with no ROI zip does not keep the previous summary") {
     val dir = Files.createTempDirectory("temmito-scala-stale-").toFile
     dir.deleteOnExit()
