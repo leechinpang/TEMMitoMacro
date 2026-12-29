@@ -81,6 +81,19 @@ perl pdl/bin/classify-lamellar.pl --images DIR --candidates candidates.csv --out
 ./scripts/compare-pdl-scala-lamellar.sh --images DIR --candidates candidates.csv
 ```
 
+### Mitochondria from outlines
+
+**Plugins ▸ TEMMitoMacro ▸ Mitochondria (outlined)** measures each body you have drawn round on a 4000x frame (366.72 px/µm): area, perimeter, fitted-ellipse axes, aspect ratio, form factor and Feret diameter, taken from the outline itself. It also gives the length of dark lines inside. That length is not a cristae length. The dialog asks for the profile file, `profiles/mito-4000x.profile`.
+
+Each body gets a label: `M?` (grey like a mitochondrion), `dark`, `pale`, `sharp` (stands out from the cytoplasm), `edge` or `untraced`. The label tells you which bodies to look at. On frames it was not fitted to, 14 of 22 `M?` bodies were mitochondria, and it missed 7 of 21.
+
+From the command line, on a table of outlines (`file,body,x,y`, one row per vertex) or of candidate positions (`file,cand_id,x,y,diam_um`):
+
+```bash
+perl pdl/bin/measure-mito.pl --images DIR --contours contours.csv --out measures.csv
+./scripts/compare-pdl-scala-mito.sh --images DIR --contours contours.csv
+```
+
 ### EMPIAR-10982
 
 The 100-image TEM half of [EMPIAR-10982](https://www.ebi.ac.uk/empiar/EMPIAR-10982/) (Conrad and Narayan) can fit an optional mask profile. Pancreas rows are held out. The fit does not replace the beta-cell macro: area, perimeter, and form factor change only when you pass the profile.

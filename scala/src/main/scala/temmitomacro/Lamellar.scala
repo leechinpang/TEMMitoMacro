@@ -22,14 +22,16 @@ object Lamellar {
     "min_speckle", "sat_u", "dark_u"
   )
 
-  def loadProfile(file: File): Profile = {
+  def loadProfile(file: File): Profile = loadProfile(file, Required)
+
+  def loadProfile(file: File, required: Seq[String]): Profile = {
     val text = new String(Files.readAllBytes(file.toPath), StandardCharsets.UTF_8)
     val pairs = text.split("\n").iterator.map(_.trim).filter(l => l.nonEmpty && !l.startsWith("#")).map { line =>
       val eq = line.indexOf('=')
       if (eq < 1) throw new IllegalArgumentException(s"bad profile line: $line")
       line.substring(0, eq).trim -> line.substring(eq + 1).trim.toDouble
     }.toMap
-    val missing = Required.filterNot(pairs.contains)
+    val missing = required.filterNot(pairs.contains)
     if (missing.nonEmpty) throw new IllegalArgumentException(s"profile $file lacks: ${missing.mkString(" ")}")
     Profile(pairs)
   }
@@ -312,7 +314,7 @@ object Lamellar {
 
   // --- lines inside the body ---
 
-  private val LineDirs = 16
+  val LineDirs = 16
   private val LineHalf = 10
   private val LineGap = 4
   private val LineIn = 0.92
@@ -341,15 +343,34 @@ object Lamellar {
       }
       in
     }
-    // Speckle from the mixed second difference at 2 px, which smooth lines leave near zero.
-    // 0.3 is for white noise after the 3x3 mean.
-    val core = mask(p("interior"))
+    speckle(u, w, h, mask(p("interior"))) match {
+      case None => Crest(Array.empty, Array.empty, 1)
+      case Some(noise) =>
+        val lines = lineFilter(u, w, h)
+        val body = mask(LineIn)
+        val on = (0 until w * h).filter(i => body(i) && lines.crest(i))
+        Crest(on.map(i => lines.best(i) / noise).toArray, on.map(lines.side(_)).toArray, noise)
+    }
+  }
+
+  /** Speckle of a grey map from the mixed second difference at 2 px, which smooth lines leave near zero.
+    * 0.3 is for white noise after the 3x3 mean. None when fewer than 50 pixels are in the mask.
+    */
+  def speckle(u: Array[Double], w: Int, h: Int, in: Array[Boolean]): Option[Double] = {
     def across(x: Int, y: Int): Double = u(y * w + x + 2) - 2 * u(y * w + x) + u(y * w + x - 2)
     val rough =
-      for (y <- 2 until h - 2; x <- 2 until w - 2 if core(y * w + x))
+      for (y <- 2 until h - 2; x <- 2 until w - 2 if in(y * w + x))
         yield math.abs(across(x, y + 2) - 2 * across(x, y) + across(x, y - 2))
-    if (rough.length < 50) return Crest(Array.empty, Array.empty, 1)
-    val speckle = math.max(1e-6, 0.3 * 1.4826 * median(rough))
+    if (rough.length < 50) None else Some(math.max(1e-6, 0.3 * 1.4826 * median(rough)))
+  }
+
+  /** Per pixel: strength and brighter flank at the best of the 16 directions (0 off the crest), that direction, and
+    * whether the pixel is at the crest across the line.
+    */
+  final case class LineField(best: Array[Double], side: Array[Double], dir: Array[Int], crest: Array[Boolean])
+
+  /** The line filter over a whole grey map on the cytoplasm = 1 scale. For dark lines pass 2 - u. */
+  def lineFilter(u: Array[Double], w: Int, h: Int): LineField = {
     // a cytoplasm-grey margin, so that every shifted sample exists
     val ww = w + 2 * Pad
     val wide = Array.fill(ww * (h + 2 * Pad))(1.0)
@@ -377,19 +398,22 @@ object Lamellar {
         i += 1
       }
     }
-    val body = mask(LineIn)
-    val crest = for {
-      y <- 0 until h
-      x <- 0 until w
-      i = y * w + x
-      if body(i)
-      k = (1 until LineDirs).foldLeft(0)((b, d) => if (resp(d)(i) > resp(b)(i)) d else b)
-      nx = round(-math.sin(math.Pi * k / LineDirs))
-      ny = round(math.cos(math.Pi * k / LineDirs))
-      near = (x1: Int, y1: Int) => if (x1 < 0 || y1 < 0 || x1 >= w || y1 >= h) -9.0 else resp(k)(y1 * w + x1)
-      if resp(k)(i) >= near(x + nx, y + ny) && resp(k)(i) > near(x - nx, y - ny)
-    } yield (resp(k)(i) / speckle, flank(k)(i))
-    Crest(crest.map(_._1).toArray, crest.map(_._2).toArray, speckle)
+    val out = LineField(new Array(w * h), new Array(w * h), new Array(w * h), new Array(w * h))
+    for (y <- 0 until h; x <- 0 until w) {
+      val i = y * w + x
+      val k = (1 until LineDirs).foldLeft(0)((b, d) => if (resp(d)(i) > resp(b)(i)) d else b)
+      val nx = round(-math.sin(math.Pi * k / LineDirs))
+      val ny = round(math.cos(math.Pi * k / LineDirs))
+      def near(x1: Int, y1: Int): Double =
+        if (x1 < 0 || y1 < 0 || x1 >= w || y1 >= h) -9.0 else resp(k)(y1 * w + x1)
+      out.dir(i) = k
+      if (resp(k)(i) >= near(x + nx, y + ny) && resp(k)(i) > near(x - nx, y - ny)) {
+        out.crest(i) = true
+        out.best(i) = resp(k)(i)
+        out.side(i) = flank(k)(i)
+      }
+    }
+    out
   }
 
   final case class Features(

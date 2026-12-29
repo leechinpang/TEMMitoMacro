@@ -11,19 +11,21 @@ use Path::Tiny qw(path);
 use PDL;
 use PDL::Image2D qw(conv2d);
 
-our @EXPORT_OK = qw(load_profile box_blur frame_context trace_outline polar_mask line_crest features classify);
+our @EXPORT_OK = qw(load_profile box_blur frame_context trace_outline polar_mask speckle line_filter line_crest features classify);
 
 use constant PI   => 3.141592653589793;
 use constant NRAY => 72;      # outline rays
 
-sub load_profile ($file) {
+use constant NEED => qw(px_per_um black_q cyto_q interior line_snr line_flank_u turns_min min_speckle sat_u dark_u);
+
+sub load_profile ($file, @need) {
+    @need = NEED unless @need;
     my %p;
     for my $line (path($file)->lines_utf8({ chomp => 1 })) {
         next if $line =~ /^\s*(?:#|$)/;
         my ($k, $v) = $line =~ /^\s*(\w+)\s*=\s*(\S+)\s*$/ or die "bad profile line: $line\n";
         $p{$k} = $v;
     }
-    my @need = qw(px_per_um black_q cyto_q interior line_snr line_flank_u turns_min min_speckle sat_u dark_u);
     my @missing = grep { !defined $p{$_} } @need;
     die "profile $file lacks: @missing\n" if @missing;
     return \%p;
@@ -281,15 +283,30 @@ sub line_crest ($ctx, $o, $p) {
     my $fine = $ctx->{fine}->slice(($o->{x0} + $x0) . ':' . ($o->{x0} + $x1) . ',' . ($o->{y0} + $y0) . ':' . ($o->{y0} + $y1))->sever;
     my $span = $ctx->{cyto} - $ctx->{black};
     my $u    = ($fine - $ctx->{black}) / $span;
-    # Speckle from the mixed second difference at 2 px, which smooth lines leave near zero.
-    # Fine minus blur would count the lamellae as speckle, and a 1 px difference misses the
-    # noise that neighbouring pixels of these frames share. 0.3 is for white noise after 3x3.
+    my $speckle = speckle($u, polar_mask($w, $h, $cx - $x0, $cy - $y0, $radii, $p->{interior})) // return ([], [], 1);
+    my ($best, $side, $dir, $keep) = line_filter($u);
+    my $sel = which($keep & polar_mask($w, $h, $cx - $x0, $cy - $y0, $radii, LINE_IN));
+    return ([ ($best->flat->index($sel) / $speckle)->list ], [ $side->flat->index($sel)->list ], $speckle);
+}
+
+# Speckle of a grey map from the mixed second difference at 2 px, which smooth lines leave
+# near zero. Fine minus blur would count the lamellae as speckle, and a 1 px difference misses
+# the noise that neighbouring pixels of these frames share. 0.3 is for white noise after 3x3.
+sub speckle ($u, $mask) {
     my $dx  = $u->slice('4:-1,:') - 2 * $u->slice('2:-3,:') + $u->slice('0:-5,:');
     my $dxy = $dx->slice(':,4:-1') - 2 * $dx->slice(':,2:-3') + $dx->slice(':,0:-5');
-    my $rough = abs($dxy)->where(polar_mask($w, $h, $cx - $x0, $cy - $y0, $radii, $p->{interior})->slice('2:-3,2:-3'));
-    return ([], [], 1) if $rough->nelem < 50;
+    my $rough = abs($dxy)->where($mask->slice('2:-3,2:-3'));
+    return undef if $rough->nelem < 50;
     my $speckle = 0.3 * 1.4826 * _median($rough->list);
-    $speckle = 1e-6 if $speckle < 1e-6;
+    return $speckle < 1e-6 ? 1e-6 : $speckle;
+}
+
+# The line filter over a whole grey map on the cytoplasm = 1 scale. Returns, per pixel, the
+# strength and the brighter flank at the best of the 16 directions, that direction, and
+# whether the pixel is at the crest across the line; strength and flank are 0 off the crest.
+# For dark lines pass 2 - u.
+sub line_filter ($u) {
+    my ($w, $h) = $u->dims;
     # a cytoplasm-grey margin, so that every shifted view is the same size
     my $view = sub ($im, $dx, $dy) { $im->slice((PAD + $dx) . ':' . (PAD + $dx + $w - 1) . ',' . (PAD + $dy) . ':' . (PAD + $dy + $h - 1)) };
     my $wide = ones(double, $w + 2 * PAD, $h + 2 * PAD);
@@ -324,8 +341,7 @@ sub line_crest ($ctx, $o, $p) {
         $best += $resp[$k] * $crest;
         $side += $flank[$k] * $crest;
     }
-    my $sel = which($keep & polar_mask($w, $h, $cx - $x0, $cy - $y0, $radii, LINE_IN));
-    return ([ ($best->flat->index($sel) / $speckle)->list ], [ $side->flat->index($sel)->list ], $speckle);
+    return ($best, $side, $dir, $keep);
 }
 
 sub features ($ctx, $c, $nbs, $p) {

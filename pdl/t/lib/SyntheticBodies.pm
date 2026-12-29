@@ -7,7 +7,7 @@ use warnings;
 use Exporter qw(import);
 use PDL;
 
-our @EXPORT_OK = qw(frame);
+our @EXPORT_OK = qw(frame mito_frame ellipse);
 
 my ($CYTO, $DARK, $PALE) = (30000, 9000, 27000);
 
@@ -43,6 +43,38 @@ sub frame (%o) {
     $out->where($in) .= $im->where($in) + 0.05 * $noise->where($in) if $o{kind} eq 'saturated';
     $out->slice('0:9,0:9') .= 300;     # a frame's blackest grey is darker than the body
     return $out->clip(0, 65535)->rint->ushort;
+}
+
+sub ellipse ($cx, $cy, $a, $b, $tilt = 0, $n = 40) {
+    my $r = $tilt * 3.141592653589793 / 180;
+    return [ map { my $t = 2 * 3.141592653589793 * $_ / $n;
+        my ($x, $y) = ($a * cos $t, $b * sin $t);
+        [ $cx + $x * cos($r) - $y * sin($r), $cy + $x * sin($r) + $y * cos($r) ] } 0 .. $n - 1 ];
+}
+
+# One mitochondrion, 300 px frame: a grey elliptic matrix, a dark membrane, and `folds`
+# straight dark lines of fold_len px, 14 px apart, at fold_tilt degrees to the long axis.
+sub mito_frame (%o) {
+    my $n = 300;
+    my ($a, $b) = ($o{a} // 90, $o{b} // 45);
+    srandom($o{seed} // 11);
+    my $x = xvals(double, $n, $n) - $n / 2;
+    my $y = yvals(double, $n, $n) - $n / 2;
+    my $rho   = sqrt(($x / $a)**2 + ($y / $b)**2);
+    my $depth = (1 - $rho) * ($a < $b ? $a : $b);
+    my $im = $CYTO * ones(double, $n, $n);
+    $im->where($rho <= 1) .= 21000;
+    $im->where(abs($depth) < 2) .= 11000;
+    my $r = ($o{fold_tilt} // 0) * 3.141592653589793 / 180;
+    my $along  = $x * cos($r) + $y * sin($r);
+    my $across = -$x * sin($r) + $y * cos($r);
+    for my $i (1 .. $o{folds} // 0) {
+        my $at = 14 * ($i - (($o{folds} // 0) + 1) / 2);
+        $im->where((abs($across - $at) < 1.5) & (abs($along) <= ($o{fold_len} // 80) / 2)) .= 11000;
+    }
+    $im += grandom(double, $n, $n) * ($o{noise} // 800);
+    $im->slice('0:9,0:9') .= 300;
+    return $im->clip(0, 65535)->rint->ushort;
 }
 
 1;
