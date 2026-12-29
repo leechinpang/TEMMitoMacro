@@ -1,41 +1,45 @@
 #!/usr/bin/env bash
-# Build the Scala Fiji plugin JAR. Requires scala-cli on PATH.
+# Package the Scala Fiji plugin with sbt. sbt-imagej supplies ijRun for a sandbox ImageJ.
+# Without sbt, compile with a scalac of the version in scala/build.sbt against Fiji's ij.jar
+# (FIJI_JARS=..., default /Applications/Fiji/jars). Same sources and compiler version.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=scala-env.sh
+source "$ROOT/scripts/scala-env.sh"
 OUT_DIR="$ROOT/dist"
 OUT_JAR="$OUT_DIR/TEMMitoMacro-scala.jar"
-STAGE="$(mktemp -d)"
-trap 'rm -rf "$STAGE"' EXIT
 
-mkdir -p "$OUT_DIR"
-
-export PATH="${HOME}/.local/share/coursier/bin:${PATH}"
-if ! command -v scala-cli >/dev/null 2>&1; then
-  echo "scala-cli is required to build the Scala plugin." >&2
-  exit 1
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+if command -v sbt >/dev/null 2>&1; then
+  jar_path="$(
+    cd "$ROOT/scala" && sbt -batch "show packageBin" | sed -n 's/^\[info\] \(.*\.jar\)$/\1/p' | tail -n 1
+  )"
+  if [[ -z "$jar_path" || ! -f "$jar_path" ]]; then
+    echo "sbt did not report a plugin JAR." >&2
+    exit 1
+  fi
+else
+  version="$(sed -n 's/^scalaVersion := "\(.*\)"/\1/p' "$ROOT/scala/build.sbt")"
+  if ! command -v scalac >/dev/null 2>&1 || ! scalac -version 2>&1 | grep -qF "version $version "; then
+    echo "Needs sbt (https://www.scala-sbt.org/), or scalac $version on PATH." >&2
+    exit 1
+  fi
+  ij=("${FIJI_JARS:-/Applications/Fiji/jars}"/ij-[0-9]*.jar)
+  [[ -f "${ij[0]}" ]] || { echo "no ij-*.jar: set FIJI_JARS to Fiji's jars folder" >&2; exit 1; }
+  echo "No sbt: compiling with scalac $version against ${ij[0]}"
+  mkdir "$WORK/classes"
+  scalac -unchecked -deprecation -feature -classpath "${ij[0]}" -d "$WORK/classes" "$ROOT"/scala/src/main/scala/temmitomacro/*.scala
+  cp -R "$ROOT/scala/src/main/resources/." "$WORK/classes/"
+  jar_path="$WORK/plugin.jar"
+  jar --create --file "$jar_path" -C "$WORK/classes" .
 fi
-
-scala-cli --power package "$ROOT/scala/src" \
-  --assembly \
-  --preamble=false \
-  -o "$STAGE/plugin.jar" \
-  --force
-
-# ImageJ/Fiji already provides ij.jar. Drop it from the assembly to avoid clashes.
-mkdir -p "$STAGE/unpacked"
-(
-  cd "$STAGE/unpacked"
-  jar xf "$STAGE/plugin.jar"
-  rm -rf ij images ij.properties IJ_Props.txt module-info.class META-INF/versions
-  # Drop ImageJ multi-release leftovers and the assembly manifest.
-  rm -f META-INF/MANIFEST.MF
-  find META-INF -name '*.SF' -o -name '*.RSA' -o -name '*.DSA' | xargs -r rm -f
-  cp "$ROOT/scala/resources/plugins.config" plugins.config
-  jar cf "$OUT_JAR" .
-)
+mkdir -p "$OUT_DIR"
+cp "$jar_path" "$OUT_JAR"
 
 echo "Wrote $OUT_JAR"
-echo "Copy it into Fiji/plugins and restart Fiji, or run:"
-echo "  fiji --allow-multiple --plugins $OUT_DIR --main-class temmitomacro.Main -- mito --input DIR --condition NAME"
-echo "ROI Manager needs a display; use xvfb-run if the session has no screen."
+echo "Copy it into Fiji/plugins and restart Fiji."
+echo "Or, from scala/, run: sbt ijRun"
+echo "Headless batch:"
+echo "  $ROOT/scripts/run-scala-headless.sh DIR CONDITION .tif"

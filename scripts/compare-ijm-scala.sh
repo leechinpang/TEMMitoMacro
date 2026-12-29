@@ -1,12 +1,23 @@
 #!/usr/bin/env bash
 # Run the original EM-MitoMorph processing steps and the Scala port on the same
-# synthetic folder and compare particle measurements. Requires Fiji, xvfb-run,
-# and scala-cli. ROI Manager needs a display, so this uses xvfb rather than
-# Fiji --headless.
+# synthetic folder and compare particle measurements. Requires Fiji, and sbt or
+# a scalac of the version in scala/build.sbt (as scripts/build-scala.sh does).
+# ROI Manager needs a display. Linux without DISPLAY uses xvfb-run. macOS Aqua
+# has no DISPLAY and no xvfb, so the launcher runs directly.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-FIJI="${FIJI:-fiji}"
+# shellcheck source=scala-env.sh
+source "$ROOT/scripts/scala-env.sh"
+if [[ -z "${FIJI:-}" ]]; then
+  if [[ -x /Applications/Fiji/fiji ]]; then
+    FIJI=/Applications/Fiji/fiji
+  elif [[ -x /home/ubuntu/Fiji/fiji ]]; then
+    FIJI=/home/ubuntu/Fiji/fiji
+  else
+    FIJI=fiji
+  fi
+fi
 WORKDIR="${1:-$(mktemp -d)}"
 MACRO_DIR="$WORKDIR/macro"
 SCALA_DIR="$WORKDIR/scala"
@@ -15,20 +26,16 @@ if [[ -x "$FIJI" ]]; then
   :
 elif command -v "$FIJI" >/dev/null 2>&1; then
   FIJI="$(command -v "$FIJI")"
-elif [[ -x /home/ubuntu/Fiji/fiji ]]; then
-  FIJI="/home/ubuntu/Fiji/fiji"
 else
-  echo "Fiji launcher not found. Set FIJI=/path/to/fiji." >&2
+  echo "Fiji launcher not found at $FIJI. Set FIJI=/path/to/fiji." >&2
   exit 1
 fi
-if ! command -v xvfb-run >/dev/null 2>&1; then
-  echo "xvfb-run is required because ImageJ ROI Manager cannot start in true headless mode." >&2
-  exit 1
-fi
-export PATH="${HOME}/.local/share/coursier/bin:${PATH}"
-if ! command -v scala-cli >/dev/null 2>&1; then
-  echo "scala-cli is required." >&2
-  exit 1
+version="$(sed -n 's/^scalaVersion := "\(.*\)"/\1/p' "$ROOT/scala/build.sbt")"
+if ! command -v sbt >/dev/null 2>&1; then
+  if ! command -v scalac >/dev/null 2>&1 || ! scalac -version 2>&1 | grep -qF "version $version "; then
+    echo "Needs sbt, or scalac $version on PATH." >&2
+    exit 1
+  fi
 fi
 
 if [[ ! -f "$ROOT/dist/TEMMitoMacro-scala.jar" ]]; then
@@ -36,8 +43,16 @@ if [[ ! -f "$ROOT/dist/TEMMitoMacro-scala.jar" ]]; then
 fi
 
 mkdir -p "$MACRO_DIR" "$SCALA_DIR" "$WORKDIR/plugins"
-scala-cli run "$ROOT/scala/src" "$ROOT/scala/test/SyntheticFixtures.scala" "$ROOT/scala/test/WriteFixtures.scala" \
-  --main-class temmitomacro.WriteFixtures -- "$MACRO_DIR" >/dev/null
+if command -v sbt >/dev/null 2>&1; then
+  (cd "$ROOT/scala" && sbt -batch --error "Test/runMain temmitomacro.WriteFixtures $MACRO_DIR") >/dev/null
+else
+  # No sbt: compile the two fixture sources against the built plugin and Fiji's jars.
+  jars="$(dirname "$FIJI")/jars"
+  mkdir -p "$WORKDIR/fixtures"
+  scalac -classpath "$ROOT/dist/TEMMitoMacro-scala.jar:$jars/*" -d "$WORKDIR/fixtures" \
+    "$ROOT"/scala/src/test/scala/temmitomacro/SyntheticFixtures.scala "$ROOT"/scala/src/test/scala/temmitomacro/WriteFixtures.scala
+  java -cp "$WORKDIR/fixtures:$ROOT/dist/TEMMitoMacro-scala.jar:$jars/*" temmitomacro.WriteFixtures "$MACRO_DIR" >/dev/null
+fi
 cp -a "$MACRO_DIR/." "$SCALA_DIR/"
 
 # Headless stand-in for the interactive .ijm dialogs. Processing steps are copied
@@ -58,6 +73,7 @@ for (i = 0; i < list.length; i++) {
   roiFile = input+"ROIs"+File.separator+"ROIs-"+image+".zip";
   if (!File.exists(roiFile)) continue;
   open(input+list[i]);
+  maskId = getImageID();
   run("Invert");
   run("Subtract Background...", "rolling=60");
   run("Subtract...", "value=100");
@@ -81,15 +97,21 @@ for (i = 0; i < list.length; i++) {
   roiManager("open", roiFile);
   run("Set Measurements...", "area perimeter fit shape feret's add redirect=None decimal=5");
   n = roiManager("Count");
+  dupIds = newArray(n);
+  countIds = newArray(n);
   for (j = 0; j < n; ++j) {
     m = j+1;
-    selectWindow("Mask");
+    selectImage(maskId);
     roiManager("Select", j);
     roiName = call("ij.plugin.frame.RoiManager.getName", j);
     run("Duplicate...", " ");
-    selectWindow("Mask-"+m+"");
+    dupIds[j] = getImageID();
+    selectImage(dupIds[j]);
     firstRow = nResults;
     run("Analyze Particles...", "size=600-Infinity pixel show=[Count Masks] display exclude");
+    countId = getImageID();
+    if (countId == dupIds[j]) countIds[j] = 0;
+    else countIds[j] = countId;
     for (r = firstRow; r < nResults; r++) {
       setResult("Condition", r, condition);
       setResult("Image", r, image);
@@ -101,14 +123,17 @@ for (i = 0; i < list.length; i++) {
   saveAs("Results", input+condition+"-Results.csv");
   for (j = 0; j < n; ++j) {
     m = j+1;
-    selectWindow("Mask-"+m+"");
+    selectImage(dupIds[j]);
     run("Close");
-    selectWindow("Count Masks of Mask-"+m+"");
-    run("3-3-2 RGB");
-    saveAs("tiff", input+"Count Masks"+File.separator+image+"-CountMask-"+m);
+    if (countIds[j] != 0) {
+      selectImage(countIds[j]);
+      run("3-3-2 RGB");
+      saveAs("tiff", input+"Count Masks"+File.separator+image+"-CountMask-"+m);
+    }
   }
   roiManager("reset");
-  close("*");
+  selectImage(maskId);
+  close();
 }
 nParticles = nResults;
 if (nParticles > 0) {
@@ -124,10 +149,20 @@ saveAs("Results", input+condition+"-Results with FF.csv");
 eval("script", "System.exit(0);");
 EOF
 
-xvfb-run -a "$FIJI" --allow-multiple -macro "$WORKDIR/run-macro-headless.ijm"
+run_fiji() {
+  if [[ -n "${DISPLAY:-}" ]]; then
+    "$@"
+  elif command -v xvfb-run >/dev/null 2>&1; then
+    xvfb-run -a "$@"
+  else
+    "$@"
+  fi
+}
+
+run_fiji "$FIJI" --allow-multiple -macro "$WORKDIR/run-macro-headless.ijm"
 
 cp "$ROOT/dist/TEMMitoMacro-scala.jar" "$WORKDIR/plugins/"
-xvfb-run -a "$FIJI" --allow-multiple --plugins "$WORKDIR/plugins" \
+run_fiji "$FIJI" --allow-multiple --plugins "$WORKDIR/plugins" \
   --main-class temmitomacro.Main -- \
   mito --input "$SCALA_DIR" --condition control --suffix .tif
 

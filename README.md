@@ -23,17 +23,29 @@ The Scala build keeps the original preprocessing, threshold, morphology, size fi
 - AR = major/minor
 - Area2 = mean(A²) / mean(A)²
 
-On a synthetic 8-bit fixture, particle Area, Perim., Major, Minor, and FormFactor matched the current `.ijm` pipeline.
+`exclude` is unchanged from the macro. Analyze Particles drops any object that touches the ROI border, so a ROI drawn tightly around one mitochondrion can miss it. Draw each ROI around the cell.
+
+Particle Area, Perim., Major, Minor, and FormFactor are the same columns the macro writes. The Scala results also store AspectRatio, Unit, PixelWidth, and PixelHeight on each particle. AspectRatio was already computed for the macro's Log line; it was not a Results column there. Adding these columns does not change the other measurements. The size filter is still in pixels. If a folder mixes magnifications, the run logs a warning and records it on the summary files; it still measures every image, as the macro does.
 
 ### Build
 
-Requires [scala-cli](https://scala-cli.virtuslab.org/) and a JDK:
+The Scala project uses [sbt](https://www.scala-sbt.org/) and [sbt-imagej](https://github.com/jpsacha/sbt-imagej) 2.2.1. It compiles with Scala 3.3.6 on JDK 17, 21, or 25. The plugin JAR does not bundle Scala or ImageJ. Fiji runs it with the Scala 3.3.0 library Fiji already ships.
 
 ```bash
 ./scripts/build-scala.sh
 ```
 
+Without sbt, the script compiles with `scalac` 3.3.6 against the `ij.jar` in `/Applications/Fiji/jars` (or `FIJI_JARS`).
+
 Copy `dist/TEMMitoMacro-scala.jar` into `Fiji/plugins` and restart Fiji. The commands appear under **Plugins ▸ TEMMitoMacro**.
+
+To launch a sandbox ImageJ with the plugin installed:
+
+```bash
+cd scala && sbt ijRun
+```
+
+That writes `scala/sandbox/plugins/TEMMitoMacro/` and starts ImageJ. `sbt ijPrepareRun` only copies the jars.
 
 ### Headless batch measurement
 
@@ -49,9 +61,64 @@ Outputs, matching the macros:
 
 - `<condition>-Results.csv`
 - `<condition>-Results with FF.csv`
-- `Count Masks/<image>-CountMask-<n>.tif`
+- `Count Masks/<image>-CountMask-<roi>.tif` (the number is the ROI index)
 
-The Scala run also writes `<condition>-Summary.csv` with the pooled summary that the macro prints to the Log. Pooling mitochondria across cells is still not the final statistic; aggregate per cell/animal downstream.
+The Scala run also writes:
+
+- `<condition>-PerCell.csv` — the same formulae, one row per image and ROI (the cell), including a ROI that has no particle above the size filter. This is the table to aggregate per animal.
+- `<condition>-Summary.csv` — the pooled mitochondrion mean the macro prints to the Log. The `Note` column says this is not the unit of analysis. A re-run replaces these tables, so an empty folder does not keep the previous summary.
+
+Count masks are taken from the image id created by Analyze Particles, not from the window title.
+
+### Lamellar-body screen
+
+**Plugins ▸ TEMMitoMacro ▸ Lamellar Bodies** checks each body you have marked, with a point or a shape, on a 4000x frame (366.72 px/µm). It traces the outline, measures how much thin bright line lies inside, and labels the body `L?` (possibly lamellar), `D` (dark), `Dsat` (too dark to read), `O` (not dark), `edge` or `untraced`. The dialog asks for the profile file, `profiles/lamellar-4000x.profile`, which holds every cutoff.
+
+The label tells you which bodies to look at. It is not a count of lamellar bodies: of 79 new bodies it flagged, 4 were lamellar. Read `L?`, `Dsat`, `edge` and `untraced` bodies by eye, without knowing the treatment group.
+
+The same rule runs from the command line on a table of candidate positions (`file,cand_id,x,y,diam_um`), in Perl/PDL or in Scala:
+
+```bash
+perl pdl/bin/classify-lamellar.pl --images DIR --candidates candidates.csv --out calls.csv
+./scripts/compare-pdl-scala-lamellar.sh --images DIR --candidates candidates.csv
+./scripts/compare-pdl-scala-synthetic.sh      # both versions of both tools, on synthetic frames
+```
+
+The two versions take the same options (`perl pdl/bin/classify-lamellar.pl --help` lists them) and give the same table. Both stop, and say why, at a table without a needed column, a cell or profile value that is not a number, an option they do not know, a colour image, `--bar` taller than the frame, or a file name found in two subfolders.
+
+The outline is traced from differences in grey level as the file counts them. The three cutoffs (`edge_rise`, `edge_rise_far`, `edge_slack` in the profile) hold for 16-bit frames. An 8-bit frame is refused until the profile gives values for it, and those need checking on bodies they were not chosen on.
+
+### Mitochondria from outlines
+
+**Plugins ▸ TEMMitoMacro ▸ Mitochondria (outlined)** measures each body you have drawn round on a 4000x frame (366.72 px/µm): area, perimeter, fitted-ellipse axes, aspect ratio, form factor and Feret diameter, taken from the outline itself. It also gives the length of dark lines inside. That length is not a cristae length. The dialog asks for the profile file, `profiles/mito-4000x.profile`.
+
+Each body gets a label: `M?` (grey like a mitochondrion), `dark`, `pale`, `sharp` (stands out from the cytoplasm), `edge` or `untraced`. The label tells you which bodies to look at. On frames it was not fitted to, 14 of 22 `M?` bodies were mitochondria, and it missed 7 of 21.
+
+From the command line, on a table of outlines (`file,body,x,y`, one row per vertex) or of candidate positions (`file,cand_id,x,y,diam_um`):
+
+```bash
+perl pdl/bin/measure-mito.pl --images DIR --contours contours.csv --out measures.csv
+./scripts/compare-pdl-scala-mito.sh --images DIR --contours contours.csv
+```
+
+A drawn outline is measured on a frame of any bit depth. Only `--candidates`, which traces each point first, needs the 16-bit cutoffs above.
+
+### EMPIAR-10982
+
+The 100-image TEM half of [EMPIAR-10982](https://www.ebi.ac.uk/empiar/EMPIAR-10982/) (Conrad and Narayan) can fit an optional mask profile. Pancreas rows are held out. The fit does not replace the beta-cell macro: area, perimeter, and form factor change only when you pass the profile.
+
+```bash
+./scripts/fetch-empiar-10982.sh
+./scripts/train-empiar-10982.sh
+```
+
+Measurement stays on the macro profile unless you pass the file:
+
+```bash
+./scripts/run-scala-headless.sh /path/to/folder control .tif scala/trained/empiar10982-tem.profile
+```
+
+The images stay in `data/` and are not committed.
 
 ### Tests
 

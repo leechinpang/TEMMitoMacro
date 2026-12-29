@@ -12,7 +12,10 @@ object ROIBatchGen {
       args,
       askCondition = true,
       dialogTitle = "Input directory"
-    ).getOrElse(return false)
+    ) match {
+      case Some(value) => value
+      case None        => return false
+    }
 
     IJ.log("Input folder for ROI generation = " + config.inputPath)
     new File(config.inputDir, "ROIs").mkdirs()

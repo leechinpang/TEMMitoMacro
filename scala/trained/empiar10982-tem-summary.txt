@@ -1,0 +1,8 @@
+EMPIAR-10982 TEM benchmark (Conrad and Narayan).
+Train images exclude pancreas. Holdout is the pancreas rows in tem_benchmark_metadata.csv.
+Dice is the whole-field mask against label pixels > 0.
+Macro profile train Dice=0.1390 pancreas Dice=0.0702
+Fitted profile train Dice=0.1921 pancreas Dice=0.1050
+Fitted Params(120,100,60,8,MaxEntropy dark,true,0)
+The fitted profile is opt-in: --profile scala/trained/empiar10982-tem.profile
+It is not a substitute for the beta-cell macro. Form factor changes when it is used.

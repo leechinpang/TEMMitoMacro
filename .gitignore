@@ -7,3 +7,5 @@ dist/
 target/
 project/target/
 project/project/
+sandbox/
+data/
