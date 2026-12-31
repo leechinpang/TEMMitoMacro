@@ -198,6 +198,15 @@ That suite's first test opens the ImageJ window; on a busy Mac this alone can pa
  clozapine/DMSO ratio of 0.79 for mature into 1.40. Those frames are used up.
 - **The labels are AI calls** (Claude Fable 5.2), not a microscopist's. They agree poorly with the
  August 2026 labels (kappa 0.39) and keep 8 of the 27 hand marks on DMSO-27.
+- **It does not transfer to another preparation.** Run unchanged (only `px_per_um` 395) against the
+ 2,374 granules a person marked on the MIN-6 20000x frames, it kept **15%** of them (81% on its own
+ held-out INS-1E frames), named 53% of those as the person did (73%), and split mature from immature
+ at AUC 0.695 (0.891). The size floor is not the cause: of the granules already inside 150-450 nm the
+ scores kept 27%, and the median `rim_score` is 0.010 against a cutoff of 0.082. Those frames are
+ within 8% of 4000x INS-1E in px/um, so **a profile belongs to a preparation, not just to a
+ magnification**, and a cutoff fitted to keep 75% of a fitting set has no margin to travel on. It is
+ not indiscriminate: 1% of random in-cell points were flagged. Do not refit on that set; it is the
+ only human-labelled granule set here. `data/min6-isg/rule/` (PRESPEC, RESULTS, tables).
 - **Core darkness decides mature against immature.** Halo width did not (AUC 0.50 on test frames) and
  the halo is largely a fixation artefact; `rim_halo_nm` is reported only.
 - Grey is in robust SD of the in-cell grey, so bit depth does not matter. Give the batch a cell mask.
