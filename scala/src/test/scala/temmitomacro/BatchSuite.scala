@@ -3,7 +3,7 @@ package temmitomacro
 import java.io.File
 import java.nio.file.Files
 
-/** The two batch tools, on synthetic frames; the same cases as pdl/t/command_lines.t. Until 2026-12-29 nothing
+/** The three batch tools, on synthetic frames; the same cases as pdl/t/command_lines.t. Until 2026-12-29 nothing
   * tested them, and they were where the Perl and the Scala version parted: an option the plugin did not know was
   * passed over, the same file name in two folders went to whichever came first, a colour image was read as grey.
   */
@@ -101,5 +101,46 @@ class BatchSuite extends munit.FunSuite {
     assert(lines(2).matches("mito 1\\.tif,,p-2,0,0,.*,untraced\n"), lines(2))
     val strange = intercept[IllegalArgumentException](MitoRun.batch(mito("--contour", "c.csv")))
     assert(strange.getMessage.startsWith("mito-contours does not take --contour;"), strange.getMessage)
+  }
+
+  test("granules from points") {
+    SyntheticBodies.save16(SyntheticBodies.granule("mature"), new File(frames, "granule 1.tif"))
+    SyntheticBodies.save16(new Lamellar.Plane(320, 320, Array.fill(320 * 320)(500.0)), new File(frames, "flat.tif"))
+    def g(more: String*): Array[String] =
+      Array("--images", frames.getPath, "--bar", "0", "--out", out.getPath, "--profile", "../profiles/granule-4000x.profile") ++ more
+    def refused(args: Array[String]): String = intercept[IllegalArgumentException](GranuleRun.batch(args)).getMessage
+    val good = table("g.csv", "file,condition,cand_id,x,y", "granule 1.tif,ctrl,g-1,160,160", "granule 1.tif,ctrl,g-2,10,160")
+    assert(GranuleRun.runBatch(g("--candidates", good)))
+    assertEquals(lines.head, "file,condition,cand_id,x,y,edge,rim_rays,rim_diam_nm,rim_aspect,rim_rough,rim_halo,rim_rise,rim_halo_nm,core_dark,rim_score,lum_rays,lum_diam_nm,lum_aspect,lum_rough,lum_weak,lum_score,class\n")
+    assert(lines(1).matches("granule 1\\.tif,ctrl,g-1,160,160,0,.*,mature\\?\n"), lines(1))
+    assertEquals(lines(2), "granule 1.tif,ctrl,g-2,10,160,1," + "0," * 15 + "edge\n")
+    assert(refused(g("--candidates", table("g2.csv", "file,cand_id,x", "granule 1.tif,1,160"))).endsWith("has no column y"))
+    assert(refused(g("--candidates", table("g3.csv", "file,cand_id,x,y", "granule 1.tif,1,abc,160"))).endsWith("body 1 of granule 1.tif: x is not a number: abc"))
+    assert(refused(g("--candidates", table("g4.csv", "file,cand_id,x,y", "flat.tif,1,160,160"))).contains("no spread of grey"))
+    assert(refused(g("--candidates", good, "--neighbours", "x.csv")).startsWith("granule does not take --neighbours;"))
+  }
+
+  test("Golgi stacks from traced lines") {
+    SyntheticBodies.save16(SyntheticBodies.golgi(), new File(frames, "golgi 1.tif"))
+    val each = new File(dir, "each.csv")
+    val head = "file,condition,stack,line,kind,x,y"
+    def g(more: String*): Array[String] =
+      Array("--images", frames.getPath, "--out", out.getPath, "--profile", "../profiles/golgi-20000x.profile") ++ more
+    def refused(name: String, rows: String*): String =
+      intercept[IllegalArgumentException](GolgiRun.batch(g("--traces", table(name, rows*)))).getMessage
+    val t = SyntheticBodies.golgiLines().flatMap(l =>
+      l.p.map(q => s"golgi 1.tif,ctrl,s 1,${l.id},cisterna,${q.x},${q.y}") ++ l.w.get.map(q => s"golgi 1.tif,ctrl,s 1,${l.id},width,${q.x},${q.y}")) ++
+      Seq("100,100", "300,100", "300,200").map("golgi 1.tif,ctrl,k,o,outline," + _)
+    assert(GolgiRun.runBatch(g("--each", each.getPath, "--traces", table("t.csv", (head +: t)*))))
+    assertEquals(lines.head, "file,condition,stack,x,y,cisternae,qualified,stacked,total_um,longest_um,mean_um,width_nm,lumen_nm,lumen_found,contrast,pitch_nm,gap_nm,align,straight,area_um2,feret_um,edge,class\n")
+    assert(lines(1).matches("golgi 1\\.tif,ctrl,s 1,250,250,4,4,4,2\\.43038,.*,stack\n"), lines(1))
+    assert(lines(2).endsWith(",outline\n"))
+    assertEquals(Files.readAllLines(each.toPath).size, 5)
+    assert(refused("t2.csv", "file,stack,line,x,y", "golgi 1.tif,s,1,1,1").endsWith("has no column kind"))
+    assert(refused("t3.csv", head, "golgi 1.tif,,s,1,cisterna,abc,1").endsWith("stack s of golgi 1.tif: x is not a number: abc"))
+    assert(refused("t4.csv", head, "golgi 1.tif,,s,1,fold,1,1").endsWith("kind is not cisterna, width or outline: fold"))
+    assertEquals(refused("t5.csv", head, "golgi 1.tif,,s,1,cisterna,1,1"), "golgi 1 s: line 1 needs at least 2 points")
+    assertEquals(refused("t6.csv", head, "golgi 1.tif,,s,2,width,1,1"), "golgi 1 s: a width for line 2, which has no cisterna")
+    assertEquals(refused("t7.csv", head, "golgi 1.tif,,s,1,outline,1,1", "golgi 1.tif,,s,2,outline,1,1"), "golgi 1 s: more than one outline")
   }
 }

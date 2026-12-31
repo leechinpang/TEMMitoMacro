@@ -9,7 +9,7 @@ use lib $Bin;
 use Path::Tiny qw(path);
 use PDL;
 use PDL::IO::Image;
-use SyntheticBodies qw(frame mito_frame ellipse);
+use SyntheticBodies qw(frame mito_frame granule_frame golgi_frame golgi_lines ellipse);
 
 my $dir = path(shift // die "usage: write_frames.pl DIR\n");
 my $frames = $dir->child('frames');
@@ -38,5 +38,36 @@ for my $tilt (0, 45) {
     push @contours, map { join ',', "$name.tif", "tilt $tilt", 'small', $_->@* } ellipse(150, 150, 30, 20, 10, 24)->@*;
     push @contours, map { join ',', "$name.tif", "tilt $tilt", 'at edge', $_->@* } ellipse(60, 150, 59.5, 45)->@*;
 }
+my @granules = ('file,condition,cand_id,x,y');
+for my $g ([ 'mature', kind => 'mature' ], [ 'oval', kind => 'mature', stretch => 1.3 ], [ 'immature', kind => 'immature', core => 0.5 ],
+           [ 'empty', kind => 'empty' ], [ 'white', kind => 'white' ], [ 'long', kind => 'empty', stretch => 2.2 ],
+           [ 'dense', kind => 'dense' ], [ 'none', kind => 'none' ], [ 'small', kind => 'mature', r => 20 ]) {
+    my ($name, %o) = @$g;
+    $name = "granule $name";
+    wimage(granule_frame(%o), $frames->child("$name.tif")->stringify);
+    $mask->($name, 320, 150);
+    push @granules, map { "$name.tif,none,$_" } 'g-1,160,160', 'g-2,167.5,154.25', 'g-3,100,220', 'at edge,20,160', 'outside,5000,100';
+}
+$dir->child('granules.csv')->spew_utf8(map { "$_\n" } @granules);
 $dir->child('points.csv')->spew_utf8(map { "$_\n" } @points);
 $dir->child('contours.csv')->spew_utf8(map { "$_\n" } @contours);
+my @golgi = ('file,condition,stack,line,kind,x,y');
+for my $g ([ 'flat', ], [ 'tilted', tilt => 35, n => 5, width => 20, pitch => 36 ], [ 'far', n => 2, pitch => 80 ], [ 'one', n => 1, tilt => 70 ]) {
+    my ($name, %o) = @$g;
+    $name = "golgi $name";
+    wimage(golgi_frame(%o), $frames->child("$name.tif")->stringify);
+    $mask->($name, 500, 240);
+    my $put = sub ($s, $id, $kind, $pts) { push @golgi, map { join ',', "$name.tif", 'none', $s, $id, $kind, map { sprintf '%.2f', $_ } @$_ } @$pts };
+    for my $l (golgi_lines(%o)->@*) {
+        $put->('drawn', $l->{id}, 'cisterna', $l->{p});
+        $put->('drawn', $l->{id}, 'width', $l->{w});
+        # a wobbly trace with a repeated point and no width
+        my @w = map { [ $l->{p}[$_][0] + 3 * $_, $l->{p}[$_][1] + 5 - 4 * $_ ] } 0 .. 2;
+        $put->('wobbly', "c$l->{id}", 'cisterna', [ @w[ 0, 1, 1, 2 ] ]);
+    }
+    $put->('bent', 1, 'cisterna', [ map { [ 100 + 20 * $_, 380 + 0.8 * ($_ - 6)**2 ] } 0 .. 12 ]);
+    $put->('bent', 2, 'cisterna', [ map { [ 130 + 20 * $_, 405 + 0.8 * ($_ - 4.5)**2 ] } 0 .. 9 ]);
+    $put->('off', 1, 'cisterna', [ [ -10, 50 ], [ 200, 60 ] ]);
+    $put->('area', 'o', 'outline', ellipse(250, 250, 150, 90, 20, 24));
+}
+$dir->child('golgi.csv')->spew_utf8(map { "$_\n" } @golgi);

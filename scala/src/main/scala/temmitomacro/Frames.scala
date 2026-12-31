@@ -5,7 +5,7 @@ import ij.ImagePlus
 import java.io.File
 import java.util.Locale
 
-/** Opening 4000x frames for the written rules, shared by [[LamellarRun]] and [[MitoRun]].
+/** Opening 4000x frames for the written rules, shared by [[LamellarRun]], [[MitoRun]] and [[GranuleRun]].
   * pdl/lib/TEMMito/Frames.pm does the same for the Perl programs. The two have to accept and refuse the same
   * input, and say so in the same words.
   */
@@ -68,7 +68,12 @@ private[temmitomacro] object Frames {
   }
 
   /** The frame without its info bar, on its own grey scale. */
-  def context(name: String, images: File, cellmasks: Option[String], bar: Int, p: Lamellar.Profile): Lamellar.Context = {
+  def context(name: String, images: File, cellmasks: Option[String], bar: Int, p: Lamellar.Profile): Lamellar.Context =
+    context(name, images, cellmasks, bar, (im, cell) => Lamellar.context(im, cell, p))
+
+  /** The same frame and mask, handed to `make` to build another context. */
+  def context[C](name: String, images: File, cellmasks: Option[String], bar: Int,
+      make: (Lamellar.Plane, Option[Array[Boolean]]) => C): C = {
     val imp = open(find(images, name))
     val im = plane(imp, rows(imp.getHeight, bar, name))
     imp.close()
@@ -82,7 +87,7 @@ private[temmitomacro] object Frames {
       m.close()
       inCell
     }
-    Lamellar.context(im, cell, p)
+    make(im, cell)
   }
 
   /** Options of a batch tool. One that the tool does not know is refused: left alone, a misspelt --cellmasks would

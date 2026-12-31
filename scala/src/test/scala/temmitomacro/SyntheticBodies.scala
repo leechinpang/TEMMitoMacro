@@ -52,6 +52,65 @@ object SyntheticBodies {
     new Lamellar.Plane(n, n, data)
   }
 
+  /** One vesicle in the middle of a 320 px frame of mottled cytoplasm (spread about 4000 grey): mature (dark core,
+    * halo), immature (grey core, halo), empty (lucent lumen), white (lumen clipped to white), dense (dark body, no
+    * halo) or none. r is the radius, core the core's share of it.
+    */
+  def granule(kind: String, r: Double = 44, core: Double = 0.62, stretch: Double = 1): Lamellar.Plane = {
+    val rng = new java.util.Random(5)
+    val n = 320
+    val (outer, inner) = kind match {
+      case "mature" => (44000.0, 16000.0)
+      case "immature" => (44000.0, 29000.0)
+      case "empty" => (50000.0, 50000.0)
+      case "white" => (70000.0, 70000.0)
+      case "dense" => (16000.0, 16000.0)
+      case _ => (0.0, 0.0)
+    }
+    val data = Array.tabulate(n * n) { i =>
+      val (x, y) = ((i % n).toDouble, (i / n).toDouble)
+      val d = math.hypot((x - n / 2) / stretch, y - n / 2)
+      val grey =
+        if (kind == "none" || d > r) 30000 + 8000 * math.sin(x / 9 + math.sin(y / 13)) * math.cos(y / 11)
+        else if (d <= core * r) inner else outer
+      math.rint(math.max(0, math.min(65535, grey + 800 * rng.nextGaussian())))
+    }
+    new Lamellar.Plane(n, n, data)
+  }
+
+  /** A stack of n straight cisternae in the middle of a 500 px frame of mottled cytoplasm: pale lumens between dark
+    * walls `width` px apart (wall middle to wall middle), `pitch` px between centre lines.
+    */
+  def golgi(n: Int = 4, len: Double = 240, width: Double = 16, pitch: Double = 32, tilt: Double = 0): Lamellar.Plane = {
+    val rng = new java.util.Random(3)
+    val size = 500
+    val r = math.toRadians(tilt)
+    val data = Array.tabulate(size * size) { i =>
+      val (gx, gy) = ((i % size).toDouble, (i / size).toDouble)
+      val (x, y) = (gx - 250, gy - 250)
+      val (along, across) = (x * math.cos(r) + y * math.sin(r), -x * math.sin(r) + y * math.cos(r))
+      var grey = 30000 + 8000 * math.sin(gx / 9 + math.sin(gy / 13)) * math.cos(gy / 11)
+      if (math.abs(along) <= len / 2) for (k <- 0 until n) {
+        val d = math.abs(across - pitch * (k - (n - 1) / 2.0))
+        if (d < width / 2) grey = 44000
+        if (math.abs(d - width / 2) < 2) grey = 14000
+      }
+      math.rint(math.max(0, math.min(65535, grey + 800 * rng.nextGaussian())))
+    }
+    new Lamellar.Plane(size, size, data)
+  }
+
+  /** The centre lines and widths of that stack. */
+  def golgiLines(n: Int = 4, len: Double = 240, width: Double = 16, pitch: Double = 32, tilt: Double = 0): IndexedSeq[Golgi.Line] = {
+    val r = math.toRadians(tilt)
+    def at(u: Double, v: Double) = Pt(250 + u * math.cos(r) - v * math.sin(r), 250 + u * math.sin(r) + v * math.cos(r))
+    (0 until n).map { k =>
+      val v = pitch * (k - (n - 1) / 2.0)
+      Golgi.Line((k + 1).toString, IndexedSeq(at(-len / 2, v), at(0, v), at(len / 2, v)),
+        Some(IndexedSeq(at(0, v - width / 2), at(0, v + width / 2))))
+    }
+  }
+
   def ellipse(cx: Double, cy: Double, a: Double, b: Double, n: Int = 40): IndexedSeq[Pt] =
     (0 until n).map { k => val t = 2 * math.Pi * k / n; Pt(cx + a * math.cos(t), cy + b * math.sin(t)) }
 

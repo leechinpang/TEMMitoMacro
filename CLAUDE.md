@@ -5,8 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this project is
 Two Fiji/ImageJ macros (`.ijm`) for semi-automated measurement of mitochondrial
 morphology in transmission electron microscopy (TEM) images, a Scala port of them
-packaged as a Fiji plugin, and two tools written twice, in Perl/PDL and in the same plugin:
-a lamellar-body screen, and mitochondria measured from outlines.
+packaged as a Fiji plugin, and four tools written twice, in Perl/PDL and in the same plugin:
+a lamellar-body screen, mitochondria measured from outlines, an insulin granule screen, and Golgi stacks measured from traced cisternae.
 
 **Current goal:** use Fiji to read and analyse TEM images of pancreatic **beta cells**
 (e.g. mitochondrial changes across experimental conditions), with results that hold
@@ -19,8 +19,8 @@ against manual tracing.
 | `ROIBatchGen-windows.ijm` | Interactive. Opens each image in a folder; user draws ROIs (press `t` to add each to ROI Manager); saves `ROIs/ROIs-<image>.zip`. |
 | `EM-MitoMorphMacr-windows.ijm` | Batch. Preprocesses each image, thresholds to a binary mask, loads the matching ROI zip, runs Analyze Particles per ROI, saves count masks and `<condition>-Results.csv`, then computes summary metrics (form factor, area-weighted FF, aspect ratio). |
 | `scala/` | sbt project for the same two tools, compiled with Scala 3.3.6. [sbt-imagej](https://github.com/jpsacha/sbt-imagej) 2.2.1 packages the plugin and can start a sandbox ImageJ (`sbt ijRun`). The JAR does not bundle Scala; Fiji supplies scala3-library 3.3.0. |
-| `pdl/` | The two 4000x tools in Perl/PDL: `lib/TEMMito/Lamellar.pm` and `Mito.pm` (outline, features, rule), `Frames.pm` (tables, images and cell masks for the command lines), `bin/classify-lamellar.pl` and `measure-mito.pl` (command lines), `t/` (tests on synthetic bodies). |
-| `profiles/*-4000x.profile` | Every cutoff of the two rules, read by both versions, the outline tracer's three grey-level cutoffs included. The line-filter geometry is in the code. |
+| `pdl/` | The four tools in Perl/PDL: `lib/TEMMito/Lamellar.pm`, `Mito.pm`, `Granule.pm` and `Golgi.pm` (outline, features, rule), `Frames.pm` (tables, images and cell masks for the command lines), `bin/classify-lamellar.pl`, `measure-mito.pl`, `classify-granule.pl` and `measure-golgi.pl` (command lines), `t/` (tests on synthetic bodies). |
+| `profiles/*-4000x.profile`, `golgi-20000x.profile` | Every cutoff and weight of the four rules, read by both versions, the outline tracer's three grey-level cutoffs included. The line-filter geometry is in the code. |
 | `scripts/build-scala.sh` | Packages the plugin as `dist/TEMMitoMacro-scala.jar`, the JAR every script uses by default: with `sbt`, or with `scalac` 3.3.6 against Fiji's `ij.jar` where `sbt` is missing. Git ignores `dist/`, so rebuild after a change or a pull. |
 | `README.md` | Short description; metrics follow Merrill, Flippo & Strack 2017. |
 | `TEMMitoMacro-fixes.patch` | Already applied (commit #2); kept only for reference. Don't re-apply. |
@@ -28,15 +28,16 @@ against manual tracing.
 Pipeline: images in one folder per condition → run ROIBatchGen → run EM-MitoMorph on
 the same folder → per-particle CSV + summary printed to the Log window.
 
-How the Scala side fits together: `Plugins.scala` holds the four Fiji menu commands
+How the Scala side fits together: `Plugins.scala` holds the six Fiji menu commands
 (also listed in `resources/plugins.config`) and `Main`, whose first argument (`roi`,
-`mito`, `lamellar`, `mito-contours`, `train-empiar`) picks the tool. `EMMitoMorph` mirrors
+`mito`, `lamellar`, `mito-contours`, `granule`, `golgi`, `train-empiar`) picks the tool. `EMMitoMorph` mirrors
 the macro and goes through ImageJ commands and the ROI Manager; `mito` runs it.
-`Lamellar` and `Mito` are plain arithmetic on arrays with no ImageJ state. `LamellarRun` and
-`MitoRun` are their batch and Fiji shells, and `Frames` opens the images for both; `TEMMito::Frames` is
+`Lamellar`, `Mito`, `Granule` and `Golgi` are plain arithmetic on arrays with no ImageJ state. `LamellarRun`,
+`MitoRun`, `GranuleRun` and `GolgiRun` are their batch and Fiji shells, and `Frames` opens the images for all; `TEMMito::Frames` is
 its Perl twin.
 `Mito` uses the grey scale, tracer and line filter of `Lamellar`, in both languages, so a
-change there moves both tools.
+change there moves both tools. `Granule` has its own grey scale and tracer and borrows the box blur
+and the polygon geometry.
 
 ## Commands
 ```bash
@@ -46,9 +47,11 @@ cd pdl && prove -lv t/mito_measure.t      # one Perl file
 cd scala && sbt "testOnly temmitomacro.LamellarSuite"      # one Scala suite
 ./scripts/build-scala.sh                  # dist/TEMMitoMacro-scala.jar
 ./scripts/compare-ijm-scala.sh            # macro against Scala, synthetic image
-./scripts/compare-pdl-scala-synthetic.sh  # PDL against Scala, both 4000x tools, synthetic frames, 30 s
+./scripts/compare-pdl-scala-synthetic.sh  # PDL against Scala, all 4000x tools, synthetic frames, 40 s
 ./scripts/compare-pdl-scala-lamellar.sh --images DIR --candidates CSV --cellmasks DIR --only FRAME
 ./scripts/compare-pdl-scala-mito.sh --images DIR --contours CSV --cellmasks DIR --only FRAME
+./scripts/compare-pdl-scala-granule.sh --images DIR --candidates CSV --cellmasks DIR --only FRAME
+./scripts/compare-pdl-scala-golgi.sh --images DIR --traces CSV --cellmasks DIR --only FRAME
 ```
 `sbt` is not installed on this Mac (checked 2026-12-29). `build-scala.sh` and `compare-ijm-scala.sh`
 do without it (the second opens Fiji twice; on 2026-12-30 it matched 3 particles within 0.0001);
@@ -185,6 +188,33 @@ That suite's first test opens the ImageJ window; on a busy Mac this alone can pa
   reader called 7 of the 28 clozapine bodies a mitochondrion (DMSO 0 of 20). Show both tests.
 - Audit: `data/ins1e-mito/audit/AUDIT.md`. Contours: `data/ins1e-mito/contours/`. The original scripts
   in `scripts/grok-original/` there overwrite saved results if run as they are. Git ignores all of it.
+
+## Insulin granule screen (INS-1E, 4000x)
+- **What it is.** Given candidate positions (`file,cand_id,x,y`), `classify-granule.pl` and `Main granule`
+ outline each twice, from the halo and from a bright lumen, score both outlines, and print `mature?`,
+ `immature?`, `empty?`, `not` or `edge`. It proposes no positions itself.
+- **A `?` means "read by eye". Do not count the calls.** On 12 unseen frames it kept 98 of 121 granules
+ and 98 of 297 flags were granules (15% of `mature?`). Counted as granules, the flags turned a
+ clozapine/DMSO ratio of 0.79 for mature into 1.40. Those frames are used up.
+- **The labels are AI calls** (Claude Fable 5.2), not a microscopist's. They agree poorly with the
+ August 2026 labels (kappa 0.39) and keep 8 of the 27 hand marks on DMSO-27.
+- **Core darkness decides mature against immature.** Halo width did not (AUC 0.50 on test frames) and
+ the halo is largely a fixation artefact; `rim_halo_nm` is reported only.
+- Grey is in robust SD of the in-cell grey, so bit depth does not matter. Give the batch a cell mask.
+- **The cell masks in `data/ins1e-lamellar/cellmask/` leave out cytoplasm** in 10 of 25 frames.
+- Audit and the fit/test split: `data/ins1e-isg/audit/AUDIT.md`, `SPLIT.md`. The census is in
+ `data/ins1e-isg/INS1E-ISG-methods-results.md`. Git ignores all of it.
+
+## Golgi stacks from traced cisternae (MIN-6, 20000x)
+- **Cisternae are traced by hand.** `measure-golgi.pl` and `Main golgi` take centre lines, optional widths and
+ outlines (`file,stack,line,kind,x,y`) and report count, lengths, widths, spacing and parallelism per stack.
+ Nothing here finds Golgi. `stack`, `loose` and `single` describe the drawing against the profile's cutoffs.
+- Lengths in `profiles/golgi-20000x.profile` are in nm and um, so another magnification needs its `px_per_um`.
+ `--bar` defaults to 0. In Fiji, line ROIs are in pixel centres already; outlines are shifted half a pixel.
+- `lumen_nm` is read from the image and needs lines that lie in the lumen. Its threshold was set on four lines in one stack.
+- **The main blind reading has not started.** In the pilot AI tracers drew schematic lines off the cisternae.
+ A blinded survey of 18 test frames found 4.8 accepted stacks per 100 um2 of cytoplasm (AI readers, kappa 0.63),
+ enough power only for a large effect. `data/min6-golgi/PLAN.md`, `PILOT.md`, `SURVEY.md`. Git ignores it.
 
 ## Lamellar bodies and mitochondria in MIN-6 (20000x)
 - `data/min6-lamellar/`, `data/min6-mito/`, `data/min6-isg/` (gitignored). Each has its own CLAUDE.md.

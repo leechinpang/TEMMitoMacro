@@ -1,5 +1,5 @@
 package TEMMito::Frames;
-# What the two command lines share: finding and opening a frame and its cell mask, reading and
+# What the command lines share: finding and opening a frame and its cell mask, reading and
 # writing tables. scala/src/main/scala/temmitomacro/Frames.scala does the same for the plugin.
 # The two have to accept and refuse the same input, and say so in the same words.
 use v5.44;
@@ -57,8 +57,9 @@ sub stem ($file) { return $file =~ s/\.tiff?$//ir }
 # --only NAME, matched against the end of the file stem.
 sub wanted ($file, $only) { return !defined $only || stem($file) =~ /(?:^|[ _])\Q$only\E$/ }
 
-# The frame without its info bar, on its own grey scale.
-sub context ($images, $file, $cellmasks, $bar, $p) {
+# The frame without its info bar, on its own grey scale. $make, when given, builds another
+# context from the same frame and mask.
+sub context ($images, $file, $cellmasks, $bar, $p, $make = \&frame_context) {
     my $raw = read_grey(find_image($images, $file));
     my $h   = $raw->dim(1);
     # a negative slice end counts from the bottom: --bar 104 on 100 rows would keep 96 of them
@@ -71,7 +72,7 @@ sub context ($images, $file, $cellmasks, $bar, $p) {
         $cell = read_grey($m);
         die "$m is not the size of the cropped frame\n" unless $cell->dim(0) == $im->dim(0) && $cell->dim(1) == $im->dim(1);
     }
-    return frame_context($im, $cell, $p);
+    return $make->($im, $cell, $p);
 }
 
 # Whole numbers bare, others to 5 decimals. A value one rounding error from a whole number

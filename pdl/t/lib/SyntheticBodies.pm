@@ -7,7 +7,7 @@ use warnings;
 use Exporter qw(import);
 use PDL;
 
-our @EXPORT_OK = qw(frame mito_frame ellipse);
+our @EXPORT_OK = qw(frame mito_frame granule_frame golgi_frame golgi_lines ellipse);
 
 my ($CYTO, $DARK, $PALE) = (30000, 9000, 27000);
 
@@ -75,6 +75,59 @@ sub mito_frame (%o) {
     $im += grandom(double, $n, $n) * ($o{noise} // 800);
     $im->slice('0:9,0:9') .= 300;
     return $im->clip(0, 65535)->rint->ushort;
+}
+
+# One vesicle in the middle of a 320 px frame of mottled cytoplasm (spread about 4000 grey).
+# kind: mature (dark core, halo), immature (grey core, halo), empty (lucent lumen), white (lumen
+# clipped to white), dense (dark body, no halo), none. r is the radius, core the core's share of it.
+sub granule_frame (%o) {
+    my $n = 320;
+    my ($kind, $r, $core) = ($o{kind} // 'mature', $o{r} // 44, $o{core} // 0.62);
+    srandom($o{seed} // 5);
+    my ($gx, $gy) = (xvals(double, $n, $n), yvals(double, $n, $n));
+    my $im = $CYTO + 4000 * sin($gx / 9 + sin($gy / 13)) * cos($gy / 11) * 2;
+    my $d  = sqrt((($gx - $n / 2) / ($o{stretch} // 1))**2 + ($gy - $n / 2)**2);
+    my $in = $d <= $r;
+    my %fill = (mature => [ 44000, 16000 ], immature => [ 44000, 29000 ], empty => [ 50000, 50000 ],
+                white => [ 70000, 70000 ], dense => [ 16000, 16000 ]);
+    if ($kind ne 'none') {
+        my ($outer, $inner) = ($fill{$kind} // die "unknown vesicle $kind\n")->@*;
+        $im->where($in) .= $outer;
+        $im->where($d <= $core * $r) .= $inner;
+    }
+    $im += grandom(double, $n, $n) * 800;
+    return $im->clip(0, 65535)->rint->ushort;
+}
+
+# A stack of n straight cisternae in the middle of a 500 px frame of mottled cytoplasm: pale lumens
+# between dark walls `width` px apart (wall middle to wall middle), `pitch` px between centre lines.
+sub golgi_frame (%o) {
+    my $n = 500;
+    my ($k, $len, $wid, $pitch) = ($o{n} // 4, $o{len} // 240, $o{width} // 16, $o{pitch} // 32);
+    srandom($o{seed} // 3);
+    my ($gx, $gy) = (xvals(double, $n, $n), yvals(double, $n, $n));
+    my $im = $CYTO + 8000 * sin($gx / 9 + sin($gy / 13)) * cos($gy / 11);
+    my $r = ($o{tilt} // 0) * 3.141592653589793 / 180;
+    my ($x, $y) = ($gx - $n / 2, $gy - $n / 2);
+    my $along  = $x * cos($r) + $y * sin($r);
+    my $across = -$x * sin($r) + $y * cos($r);
+    for my $i (0 .. $k - 1) {
+        my $d = abs($across - $pitch * ($i - ($k - 1) / 2));
+        my $on = abs($along) <= $len / 2;
+        $im->where($on & ($d < $wid / 2)) .= 44000;
+        $im->where($on & (abs($d - $wid / 2) < 2)) .= 14000;
+    }
+    $im += grandom(double, $n, $n) * 800;
+    return $im->clip(0, 65535)->rint->ushort;
+}
+
+# The centre lines and widths of that stack, as measure-golgi.pl reads them.
+sub golgi_lines (%o) {
+    my ($k, $len, $wid, $pitch) = ($o{n} // 4, $o{len} // 240, $o{width} // 16, $o{pitch} // 32);
+    my $r = ($o{tilt} // 0) * 3.141592653589793 / 180;
+    my $at = sub ($u, $v) { [ 250 + $u * cos($r) - $v * sin($r), 250 + $u * sin($r) + $v * cos($r) ] };
+    return [ map { my $v = $pitch * ($_ - ($k - 1) / 2);
+        { id => $_ + 1, p => [ map { $at->($_, $v) } -$len / 2, 0, $len / 2 ], w => [ $at->(0, $v - $wid / 2), $at->(0, $v + $wid / 2) ] } } 0 .. $k - 1 ];
 }
 
 1;

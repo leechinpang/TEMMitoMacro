@@ -1,4 +1,4 @@
-# The two command lines, on synthetic frames. Until 2026-12-29 nothing tested them, and they
+# The three command lines, on synthetic frames. Until 2026-12-29 nothing tested them, and they
 # were where the Perl and the Scala version parted: ids compared as numbers, the same file name
 # in two folders, --bar larger than the frame, a colour image, a missing column, a shortened
 # option. scala/src/test/scala/temmitomacro/BatchSuite.scala holds the plugin to the same cases.
@@ -11,7 +11,7 @@ use Test2::Plugin::NoWarnings;
 use Path::Tiny qw(path);
 use PDL;
 use PDL::IO::Image;
-use SyntheticBodies qw(frame mito_frame ellipse);
+use SyntheticBodies qw(frame mito_frame granule_frame golgi_frame golgi_lines ellipse);
 
 my $DIR = Path::Tiny->tempdir;
 
@@ -99,6 +99,51 @@ subtest 'mitochondria from contours and from points' => sub {
     ($exit, $err) = run(@mito, '--candidates', table('p.csv', 'file,cand_id,x,y,diam_um', 'mito 1.tif,p-1,150,150,0.5', 'mito 1.tif,p-2,20,280,0.2'));
     is $exit, 0, 'points are outlined first' or diag $err;
     like [ $out->lines_raw ]->[2], qr/^mito 1\.tif,,p-2,0,0,.*,untraced\n$/, 'a point on nothing is untraced';
+};
+
+subtest 'granules from points' => sub {
+    wimage(granule_frame(kind => 'mature'), $frames->child('granule 1.tif')->stringify);
+    wimage((ones(320, 320) * 500)->ushort, $frames->child('flat.tif')->stringify);
+    my @g = ('classify-granule.pl', '--images', "$frames", '--bar', 0, '--out', "$out");
+    my ($exit, $err) = run(@g, '--candidates', table('g.csv', 'file,condition,cand_id,x,y', 'granule 1.tif,ctrl,g-1,160,160', 'granule 1.tif,ctrl,g-2,10,160'));
+    is $exit, 0, 'ran' or diag $err;
+    my @l = $out->lines_raw;
+    is $l[0], "file,condition,cand_id,x,y,edge,rim_rays,rim_diam_nm,rim_aspect,rim_rough,rim_halo,rim_rise,rim_halo_nm,core_dark,rim_score,lum_rays,lum_diam_nm,lum_aspect,lum_rough,lum_weak,lum_score,class\n";
+    like $l[1], qr/^granule 1\.tif,ctrl,g-1,160,160,0,.*,mature\?\n$/;
+    like $l[2], qr/^granule 1\.tif,ctrl,g-2,10,160,1,(0,){15}edge\n$/;
+    for my $c ([ qr/has no column y/, table('g2.csv', 'file,cand_id,x', 'granule 1.tif,1,160') ],
+               [ qr/body 1 of granule 1\.tif: x is not a number: abc/, table('g3.csv', 'file,cand_id,x,y', 'granule 1.tif,1,abc,160') ],
+               [ qr/no spread of grey/, table('g4.csv', 'file,cand_id,x,y', 'flat.tif,1,160,160') ]) {
+        ($exit, $err) = run(@g, '--candidates', $c->[1]);
+        ok $exit != 0; like $err, $c->[0];
+    }
+    ($exit, $err) = run(@g, '--candidates', $DIR->child('g.csv')->stringify, '--neighbours', 'x.csv');
+    ok $exit != 0; like $err, qr/Unknown option: neighbours/;
+};
+
+subtest 'Golgi stacks from traced lines' => sub {
+    wimage(golgi_frame(), $frames->child('golgi 1.tif')->stringify);
+    my $each = $DIR->child('each.csv');
+    my @g = ('measure-golgi.pl', '--images', "$frames", '--out', "$out");
+    my $head = 'file,condition,stack,line,kind,x,y';
+    my @t = map { my $l = $_; ((map { "golgi 1.tif,ctrl,s 1,$l->{id},cisterna,@{[join ',', @$_]}" } $l->{p}->@*),
+        map { "golgi 1.tif,ctrl,s 1,$l->{id},width,@{[join ',', @$_]}" } $l->{w}->@*) } golgi_lines()->@*;
+    my ($exit, $err) = run(@g, '--each', "$each", '--traces', table('t.csv', $head, @t, map { "golgi 1.tif,ctrl,k,o,outline,$_" } '100,100', '300,100', '300,200'));
+    is $exit, 0, 'ran' or diag $err;
+    my @l = $out->lines_raw;
+    is $l[0], "file,condition,stack,x,y,cisternae,qualified,stacked,total_um,longest_um,mean_um,width_nm,lumen_nm,lumen_found,contrast,pitch_nm,gap_nm,align,straight,area_um2,feret_um,edge,class\n";
+    like $l[1], qr/^golgi 1\.tif,ctrl,s 1,250,250,4,4,4,2\.43038,.*,stack\n$/;
+    like $l[2], qr/,outline\n$/;
+    is scalar(() = $each->lines_raw), 5, 'one row per cisterna';
+    for my $c ([ qr/has no column kind/, table('t2.csv', 'file,stack,line,x,y', 'golgi 1.tif,s,1,1,1') ],
+               [ qr/stack s of golgi 1\.tif: x is not a number: abc/, table('t3.csv', $head, 'golgi 1.tif,,s,1,cisterna,abc,1') ],
+               [ qr/kind is not cisterna, width or outline: fold/, table('t4.csv', $head, 'golgi 1.tif,,s,1,fold,1,1') ],
+               [ qr/^golgi 1 s: line 1 needs at least 2 points$/m, table('t5.csv', $head, 'golgi 1.tif,,s,1,cisterna,1,1') ],
+               [ qr/^golgi 1 s: a width for line 2, which has no cisterna$/m, table('t6.csv', $head, 'golgi 1.tif,,s,2,width,1,1') ],
+               [ qr/^golgi 1 s: more than one outline$/m, table('t7.csv', $head, 'golgi 1.tif,,s,1,outline,1,1', 'golgi 1.tif,,s,2,outline,1,1') ]) {
+        ($exit, $err) = run(@g, '--traces', $c->[1]);
+        ok $exit != 0; like $err, $c->[0];
+    }
 };
 
 done_testing;

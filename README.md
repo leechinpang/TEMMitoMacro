@@ -103,6 +103,30 @@ perl pdl/bin/measure-mito.pl --images DIR --contours contours.csv --out measures
 
 A drawn outline is measured on a frame of any bit depth. Only `--candidates`, which traces each point first, needs the 16-bit cutoffs above.
 
+### Insulin granule screen
+
+**Plugins ▸ TEMMitoMacro ▸ Insulin Granules** checks each position you have marked on a 4000x frame (366.72 px/µm). It outlines the body there from its halo and from a bright lumen, and labels it `mature?`, `immature?`, `empty?`, `not` or `edge`. The dialog asks for the profile file, `profiles/granule-4000x.profile`. Mature and immature are told apart by how dark the core is. Halo width is reported only, since the halo is largely a fixation artefact.
+
+The labels tell you which positions to look at. On frames the rule was not fitted to, it kept 98 of 121 granules and 98 of its 297 labels were granules. Do not count the labels: counted that way they reversed the direction of the difference in mature granules. The labels it learned from came from AI readers.
+
+```bash
+perl pdl/bin/classify-granule.pl --images DIR --candidates candidates.csv --out calls.csv   # file,cand_id,x,y
+./scripts/compare-pdl-scala-granule.sh --images DIR --candidates candidates.csv
+```
+
+### Golgi stacks from traced cisternae
+
+**Plugins ▸ TEMMitoMacro ▸ Golgi Stacks (traced)** measures Golgi stacks whose cisternae you have traced. Draw a line along the middle of each cisterna and add it to the ROI Manager. To give a cisterna's width, draw a line across it and name it after the cisterna with `/w` added (`c1/w` for `c1`). For several stacks on one image, put each in its own ROI group or start the names with the stack (`A:c1`). An outline gives its area. The dialog asks for `profiles/golgi-20000x.profile` (395 px/µm).
+
+For each stack it reports the number of cisternae, their total, longest and mean length, the drawn width, the lumen width found in the image, the spacing between neighbours and how parallel they run. The label (`stack`, `loose`, `single`, `outline`, `edge`) describes the drawing against the cutoffs in the profile. The tool finds no Golgi and does not judge whether what was traced is Golgi.
+
+```bash
+perl pdl/bin/measure-golgi.pl --images DIR --traces traces.csv --out stacks.csv --each cisternae.csv   # file,stack,line,kind,x,y
+./scripts/compare-pdl-scala-golgi.sh --images DIR --traces traces.csv
+```
+
+`kind` is `cisterna`, `width` (two points, same `line` as its cisterna) or `outline`. `--bar` defaults to 0 here.
+
 ### EMPIAR-10982
 
 The 100-image TEM half of [EMPIAR-10982](https://www.ebi.ac.uk/empiar/EMPIAR-10982/) (Conrad and Narayan) can fit an optional mask profile. Pancreas rows are held out. The fit does not replace the beta-cell macro: area, perimeter, and form factor change only when you pass the profile.

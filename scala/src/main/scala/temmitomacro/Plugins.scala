@@ -57,6 +57,50 @@ class MitoContourPlugin extends PlugIn {
   }
 }
 
+/** Screen the positions marked on the open image by the written insulin granule rule. */
+class GranulePlugin extends PlugIn {
+  override def run(arg: String): Unit = {
+    val imp = IJ.getImage
+    val dialog = new GenericDialog("Insulin granules")
+    dialog.addFileField("Profile", "", 40)
+    dialog.addNumericField("Info bar rows at the bottom", 144, 0)
+    dialog.addMessage("Positions: the selection on the image, or the ROI Manager when nothing is selected.")
+    dialog.showDialog()
+    if (dialog.wasCanceled()) return
+    val profile = dialog.getNextString
+    val bar = dialog.getNextNumber.toInt
+    MarkedBodies.measure(imp, "Insulin granules", "Mark at least one position with a point or a shape.") { rois =>
+      GranuleRun.runOnImage(imp, rois, bar, Granule.loadProfile(new File(profile)))
+    }
+  }
+}
+
+/** Measure the Golgi stacks whose cisternae are traced in the ROI Manager. */
+class GolgiPlugin extends PlugIn {
+  override def run(arg: String): Unit = {
+    val imp = IJ.getImage
+    val dialog = new GenericDialog("Golgi stacks")
+    dialog.addFileField("Profile", "", 40)
+    dialog.addNumericField("Info bar rows at the bottom", 0, 0)
+    dialog.addMessage("Each line in the ROI Manager is a cisterna. Name a width line '<cisterna>/w'.\n" +
+      "Several stacks: give each its own ROI group, or start names with '<stack>:'.")
+    dialog.showDialog()
+    if (dialog.wasCanceled()) return
+    val profile = dialog.getNextString
+    val bar = dialog.getNextNumber.toInt
+    // a stack is several ROIs, so the ROI Manager comes before the selection
+    val managed = Option(RoiManager.getInstance()).map(_.getRoisAsArray.toSeq).getOrElse(Seq.empty)
+    val rois = if (managed.nonEmpty) managed else Option(imp.getRoi).toSeq
+    if (rois.isEmpty) IJ.error("Golgi stacks", "Trace the cisternae with lines and add them to the ROI Manager.")
+    else
+      try GolgiRun.runOnImage(imp, rois, bar, Golgi.loadProfile(new File(profile))).show("Golgi stacks")
+      catch {
+        case e: IllegalArgumentException => IJ.error("Golgi stacks", e.getMessage)
+        case e: java.io.IOException => IJ.error("Golgi stacks", s"Cannot read the profile: ${e.getMessage}")
+      }
+  }
+}
+
 private object MarkedBodies {
 
   /** Hand the selection, or the ROI Manager when nothing is selected, to `use`, and show its table. */
@@ -90,6 +134,10 @@ object Main {
             LamellarRun.runBatch(args.drop(1))
           case "mito-contours" =>
             MitoRun.runBatch(args.drop(1))
+          case "granule" =>
+            GranuleRun.runBatch(args.drop(1))
+          case "golgi" =>
+            GolgiRun.runBatch(args.drop(1))
           case "train-empiar" =>
             EmpiarTrain.main(args.drop(1))
             true
@@ -121,6 +169,10 @@ object Main {
         |                             [--neighbours CSV] [--only FRAME] [--bar 144]
         |  temmitomacro.Main mito-contours --images DIR (--contours CSV | --candidates CSV) --profile FILE --out CSV
         |                             [--cellmasks DIR] [--only FRAME] [--bar 144]
+        |  temmitomacro.Main granule --images DIR --candidates CSV --profile FILE --out CSV [--cellmasks DIR]
+        |                             [--only FRAME] [--bar 144]
+        |  temmitomacro.Main golgi --images DIR --traces CSV --profile FILE --out CSV [--each CSV]
+        |                             [--cellmasks DIR] [--only FRAME] [--bar 0]
         |  temmitomacro.Main train-empiar DATA_DIR [OUT_DIR]
         |""".stripMargin
     )
