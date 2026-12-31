@@ -207,6 +207,12 @@ That suite's first test opens the ImageJ window; on a busy Mac this alone can pa
  magnification**, and a cutoff fitted to keep 75% of a fitting set has no margin to travel on. It is
  not indiscriminate: 1% of random in-cell points were flagged. Do not refit on that set; it is the
  only human-labelled granule set here. `data/min6-isg/rule/` (PRESPEC, RESULTS, tables).
+- **Both versions agree on 8-bit frames at 20000x**, the first check of this tool off INS-1E and off
+ synthetic frames: 198 candidates on two MIN-6 frames, covering every call class and both tracers,
+ `compare-pdl-scala-granule.sh` with `PROFILE=` and `--bar 0`, 0 differ. The Scala output also matches
+ `data/min6-isg/rule/tables/calls.csv` row for row, so that folder's result does not depend on the language.
+ `--only` cannot pick those frames: it anchors the name after a space or an underscore, and their stems
+ separate the number with a hyphen. Rebuild first, since git ignores `dist/`.
 - **Core darkness decides mature against immature.** Halo width did not (AUC 0.50 on test frames) and
  the halo is largely a fixation artefact; `rim_halo_nm` is reported only.
 - Grey is in robust SD of the in-cell grey, so bit depth does not matter. Give the batch a cell mask.
